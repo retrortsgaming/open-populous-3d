@@ -386,6 +386,19 @@ func steam_candidates(report=null)->Array:
 
 # Store only a user-picked location in the player's versioned profile.
 # Its files and metadata must pass check() again on every launch and match.
+# Why a chosen folder was not enough, in words for the player.
+static func lacking(dir:String)->String:
+	var names:Array=[]
+	for leaf in DirAccess.get_files_at(dir):names.append(leaf.to_lower())
+	var parts:Array=[]
+	for leaf in DirAccess.get_directories_at(dir):parts.append(leaf.to_lower())
+	if "d3dpoptb.exe" in names or "poptb.exe" in names:
+		if "levels" in parts and "sound" in parts:return "Some files of the original game are missing in there. Please install it again, then choose the folder."
+		return "The exe alone is not enough. Choose the whole installed folder, with levels and Sound in it."
+	for leaf in names:
+		if leaf.begins_with("setup") and leaf.ends_with(".exe"):return "That is only the setup file. Install the original game first, then choose the folder it went into."
+	return "The original game is not installed in there. Choose the folder with D3DPopTB.exe, levels and Sound."
+
 func select_folder(dir:String,bank)->Array:
 	var hit=look_around(dir)
 	var store=hit[0]

@@ -6,7 +6,7 @@ signal play
 
 const Updater=preload("res://updater.gd")
 const Bank=preload("res://safe_slot.gd")
-const ASK="This free game is for owners of the original. Choose the folder of your GOG, Steam or CD copy."
+const ASK="This free game is for owners of the original. Choose the folder where it is installed (GOG, Steam or CD)."
 const MAIN=Rect2(646,662,380,78)
 const MORE=Rect2(691,759,290,44)
 const LOOK=Rect2(1384,889,266,34)
@@ -156,7 +156,7 @@ func choose():
 	add_child(picker)
 	picker.dir_selected.connect(func(dir):
 		owner_store=install.select_folder(dir,bank)
-		folder_note="" if owned() else "No installed copy of the original in there. Choose the folder that has D3DPopTB.exe in it."
+		folder_note="" if owned() else install.lacking(dir)
 		close_picker())
 	picker.canceled.connect(close_picker)
 	picker.popup_centered_ratio(.66)

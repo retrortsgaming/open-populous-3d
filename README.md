@@ -239,7 +239,7 @@ Then leave them alone for a minute. Listen to the rain. Half the fun in 1998 was
 
 ![The launcher: your original game was found, and the Play button is ready.](media/launcher.jpg)
 
-**It checks that you own the original.** The launcher looks for an installed GOG, Steam or CD copy of Populous: The Beginning, and **Play** only works when it finds one. On a Mac it also looks inside CrossOver. If your copy is somewhere else, press **Choose folder** and point to it, or to a folder around it. The game checks again before every match. This happens on your computer only. Nothing about you or your copy is sent anywhere, and the original files are never changed.
+**It checks that you own the original.** The launcher looks for an installed GOG, Steam or CD copy of Populous: The Beginning, and **Play** only works when it finds one. On a Mac it also looks inside CrossOver. If your copy is somewhere else, press **Choose folder** and point to it, or to a folder around it. It has to be the installed game, with the folders `levels` and `Sound` in it. The GOG setup file or the exe alone is not enough. On a Mac, install the original once in CrossOver, or copy the installed folder over from a Windows PC. The game checks again before every match. This happens on your computer only. Nothing about you or your copy is sent anywhere, and the original files are never changed.
 
 **It keeps the game up to date.** At every start it looks here on GitHub for a newer version. When there is one, press **Update**. It downloads the new version, checks that the file is complete, puts it in place and starts again. Your saved games stay. If anything goes wrong on the way, the version you have keeps working.
 
