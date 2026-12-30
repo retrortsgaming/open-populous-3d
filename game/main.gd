@@ -14,6 +14,29 @@ const GOLD=Color("#ffce69")
 const CYAN=Color("#6697fc")
 const FIRE=Color("#ff5947")
 const A=preload("res://catalogue.gd")
+const MpSession=preload("res://mp/mp_session.gd")
+const MpCommands=preload("res://mp/mp_commands.gd")
+signal world_ready()
+var mp_session
+var mp_lobby
+var mp_active:bool=false
+var local_team:int=0
+var mp_winner:int=-1
+var team_mana:Array=[96.0,96.0]
+var team_hp:Array=[480.0,480.0]
+var team_leader:Array=[null,null]
+var team_respawn:Array=[0.0,0.0]
+var team_ready_time:Array=[A.fresh(),A.fresh()]
+var team_training:Array=[[],[]]
+var team_regen:Array=[0.0,0.0]
+var team_limit:Array=[12,12]
+var team_count:Array=[0,0]
+var team_hold:Array=[0.0,0.0]
+var team_ranked:Array=[0,0]
+var team_lodges:Array=[[],[]]
+var constructions:Array=[null,null]
+var incantations:Array=[null,null]
+var castings:Array=[null,null]
 var page_index=0
 var roster={}
 var next_unit_id=1
@@ -218,6 +241,10 @@ func _ready():
 	lesson=preload("res://mentoring.gd").new(self)
 	hud.add_child(lesson)
 	lesson.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	mp_session=MpSession.new(self)
+	mp_lobby=preload("res://mp/mp_lobby_ui.gd").new(self)
+	layer.add_child(mp_lobby)
+	mp_lobby.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	if port:
 		await staged_match(true,true)
 		if exit_requested:return
@@ -563,6 +590,23 @@ func make_globe():
 	mana=96.
 	player_count=0
 	limit=12
+	mp_winner=-1
+	team_mana=[96.0,96.0]
+	team_hp=[480.0,480.0]
+	team_leader=[null,null]
+	team_respawn=[0.0,0.0]
+	team_ready_time=[A.fresh(),A.fresh()]
+	team_training=[[],[]]
+	team_regen=[0.0,0.0]
+	team_limit=[12,12]
+	team_count=[0,0]
+	team_hold=[0.0,0.0]
+	team_ranked=[0,0]
+	team_lodges=[[],[]]
+	lodges=team_lodges[local_team] if mp_active else team_lodges[0]
+	constructions=[null,null]
+	incantations=[null,null]
+	castings=[null,null]
 	armed=""
 	hostile=0.
 	marking=0.
@@ -570,7 +614,7 @@ func make_globe():
 	hit_time=0.
 	drag=null
 	rotating=false
-	focus=BASE+Vector2(3,-1)
+	focus=get_home(local_team)+(Vector2(3,-1) if local_team==0 else Vector2(-3,1))
 	centre=focus
 	yaw=0.
 	bearing=0.
@@ -583,9 +627,11 @@ func make_settlement():
 	home_node=building("house",BASE,1.41,0,.0)
 	for p in [BASE+Vector2(-2.95,-.85),BASE+Vector2(1.05,3.2)]:
 		var b=building("house",p,1.045,0,p.angle_to_point(BASE)*-1+PI/2)
-		lodges.append({"p":p,"node":b,"time":0.0})
+		team_lodges[0].append({"p":p,"node":b,"time":0.0})
 	for p in [RED,RED+Vector2(3,1),RED+Vector2(-2.7,-1.7)]:
-		building("house",p,1.28 if p==RED else .82,1,.28)
+		var rb=building("house",p,1.28 if p==RED else .82,1,.28)
+		if p!=RED:team_lodges[1].append({"p":p,"node":rb,"time":0.0})
+	lodges=team_lodges[local_team] if mp_active else team_lodges[0]
 	var sanctuaries=GATES+[world.CROWN,world.REACH] if expedition else GATES
 	for i in sanctuaries.size():
 		var p=sanctuaries[i]
@@ -627,15 +673,18 @@ func make_society():
 	marks=preload("res://waymarks.gd").new(self)
 	board.add_child(marks)
 	marks.boot()
-	casting=preload("res://casting.gd").new(self)
+	castings=[preload("res://casting.gd").new(self,0),preload("res://casting.gd").new(self,1)]
+	casting=castings[local_team if mp_active else 0]
 	keepout=preload("res://keepout.gd").new(self)
-	incantation=preload("res://incantation.gd").new(self)
+	incantations=[preload("res://incantation.gd").new(self,0),preload("res://incantation.gd").new(self,1)]
+	incantation=incantations[local_team if mp_active else 0]
 	sight=preload("res://sight.gd").new()
 	sight.begin(self)
 	flightlife=preload("res://flightlife.gd").new(self)
 	lanterns=preload("res://sky_lanterns.gd").new(self)
 	tidepools=preload("res://tidepools.gd").new(self)
-	construction=null if expedition else preload("res://construction.gd").new(self)
+	constructions=[null,null] if expedition else [preload("res://construction.gd").new(self,0),preload("res://construction.gd").new(self,1)]
+	construction=constructions[local_team if mp_active else 0]
 	works=preload("res://lab_works.gd").new(self)
 	if DisplayServer.get_name()!="headless":sight.painter.shaders=focus_shaders
 
@@ -643,16 +692,31 @@ func muster(preview):
 	if stage_index>=0:
 		mission=preload("res://voyage.gd").new(self,atlas.entry(stage_index))
 		mission.deploy()
-	else:
-		leader=spawn(BASE+Vector2(1.95,-1.5),0,true)
+	elif mp_active:
+		# Symmetric PvP starting forces for Blue (Team 0) and Red (Team 1).
+		team_leader[0]=spawn(BASE+Vector2(1.95,-1.5),0,true)
 		for j in 7:spawn(BASE+Vector2(2.4+(j%3)*.84,-.38+floor(j/3.)*.92),0)
-		for i in 2:
-			for j in 2+i:spawn(GATES[i]+Vector2(1.75+j*.35,-.65+j*.9),1)
-		for j in 3:spawn(RED+Vector2(-1+j*1.,2.55),1,j==1)
+		team_leader[1]=spawn(RED+Vector2(-1.95,1.5),1,true)
+		for j in 7:spawn(RED+Vector2(-2.4-(j%3)*.84,.38-floor(j/3.)*.92),1)
 		if expedition:
 			for side in 2:
 				for j in 3:
 					spawn(village.piles[side]+Vector2(-1.3,1.05-j*1.04),side,false,"hand")
+		leader=team_leader[local_team]
+	else:
+		leader=spawn(BASE+Vector2(1.95,-1.5),0,true)
+		team_leader[0]=leader
+		for j in 7:spawn(BASE+Vector2(2.4+(j%3)*.84,-.38+floor(j/3.)*.92),0)
+		for i in 2:
+			for j in 2+i:spawn(GATES[i]+Vector2(1.75+j*.35,-.65+j*.9),1)
+		for j in 3:
+			var ru=spawn(RED+Vector2(-1+j*1.,2.55),1,j==1)
+			if j==1:team_leader[1]=ru
+		if expedition:
+			for side in 2:
+				for j in 3:
+					spawn(village.piles[side]+Vector2(-1.3,1.05-j*1.04),side,false,"hand")
+	sync_local_aliases()
 	if expedition:
 		tide=preload("res://tide.gd").new(self)
 	else:
@@ -830,7 +894,7 @@ func spawn(point,team,hero=false,role="guardian"):
 		for pose in ["idle","cast"]:lib.add_animation(pose,clips[kind].get_animation(pose))
 	player.speed_scale=settings.speed
 	player.play("idle")
-	var maxhp=190. if hero else (65. if team==0 else 59.)
+	var maxhp=190. if hero else (65. if (mp_active or team==0) else 59.)
 	if role=="echo":
 		maxhp=42.
 		model.scale=Vector3.ONE*.278
@@ -869,7 +933,9 @@ func spawn(point,team,hero=false,role="guardian"):
 	combat.stats(u)
 	units.append(u)
 	if covert:covert.enlist(u)
-	if team==0 and role!="echo":player_count+=1
+	if role!="echo" and team in [0,1]:
+		team_count[team]+=1
+		if team==(local_team if mp_active else 0):player_count=team_count[team]
 	place_unit(u)
 	return u
 # Only immutable placement values live here, never a soldier, animation or
@@ -891,13 +957,162 @@ func place_unit(u:Dictionary,ground:float=NAN):
 	var pose:=Transform3D(basis.rotated(basis.y,actor_yaw),basis.y*radius)
 	u.node.transform=pose
 	if resting:_front_stances[u.id]=[p,actor_yaw,ground,pose]
+# --- Multiplayer & Symmetric Team Helpers ------------------------------------
+func get_home(side:int)->Vector2:
+	return RED if side==1 else BASE
+
+func get_mana(side:int)->float:
+	if !mp_active and side==0:return mana
+	return team_mana[side]
+
+func set_mana(side:int,val:float)->void:
+	team_mana[side]=val
+	if side==(local_team if mp_active else 0):mana=val
+
+func get_hp(side:int)->float:
+	if side==0:return hp
+	if expedition and village:return village.red_health
+	return team_hp[1]
+
+func set_hp(side:int,val:float)->void:
+	team_hp[side]=val
+	if side==0:hp=val
+	elif expedition and village:village.red_health=val
+
+func get_leader(side:int):
+	if !mp_active and side==0:return leader
+	return team_leader[side]
+
+func get_respawn(side:int)->float:
+	if !mp_active and side==0:return respawn
+	return team_respawn[side]
+
+func get_ready_time(side:int)->Dictionary:
+	if !mp_active and side==0:return ready_time
+	return team_ready_time[side]
+
+func get_training(side:int)->Array:
+	if !mp_active and side==0:return training
+	return team_training[side]
+
+func get_limit(side:int)->int:
+	if !mp_active and side==0:return limit
+	return team_limit[side]
+
+func get_unit_count(side:int)->int:
+	if !mp_active and side==0:return player_count
+	return team_count[side]
+
+func get_incantation(side:int):
+	if incantations.size()>side and incantations[side]!=null:return incantations[side]
+	return incantation
+
+func get_casting(side:int):
+	if castings.size()>side and castings[side]!=null:return castings[side]
+	return casting
+
+func sync_local_aliases()->void:
+	var me:int=local_team if mp_active else 0
+	if !mp_active:
+		team_mana[0]=mana
+		team_hp[0]=hp
+		team_leader[0]=leader
+		team_respawn[0]=respawn
+		team_ready_time[0]=ready_time
+		team_training[0]=training
+		team_limit[0]=limit
+		team_count[0]=player_count
+		team_hold[0]=hold
+		team_ranked[0]=ranked
+		return
+	mana=team_mana[me]
+	leader=team_leader[me]
+	respawn=team_respawn[me]
+	ready_time=team_ready_time[me]
+	training=team_training[me]
+	limit=team_limit[me]
+	player_count=team_count[me]
+	hold=team_hold[me]
+	ranked=team_ranked[me]
+	lodges=team_lodges[me]
+	if castings.size()>me and castings[me]!=null:casting=castings[me]
+	if incantations.size()>me and incantations[me]!=null:incantation=incantations[me]
+	if constructions.size()>me:construction=constructions[me]
+
+func mp_start_match(is_long:bool,seed_val:int,my_team:int)->void:
+	if mp_lobby:mp_lobby.close_lobby()
+	mp_active=true
+	local_team=my_team
+	expedition=is_long
+	stage_index=-1
+	repeat_seed=true
+	map_seed=seed_val
+	if port:
+		await staged_match(false,false)
+	else:
+		new_match(false)
+	if state=="play":
+		focus=get_home(local_team)+(Vector2(3,-1) if local_team==0 else Vector2(-3,1))
+		centre=focus
+		zoom=25.
+		distance=26.
+		camera_step(.1)
+		inform(("Blue Tribe" if local_team==0 else "Red Tribe")+"   /   Multiplayer match started!",5.)
+	world_ready.emit()
+
+func mp_toggle_pause_synced(side:int)->void:
+	if !mp_active or !mp_session:return
+	mp_session._synced_paused=!mp_session._synced_paused
+	var who="Blue" if side==0 else "Red"
+	inform((who+" paused the match.") if mp_session._synced_paused else (who+" resumed the match."),3.)
+
+func mp_leave_match()->void:
+	if mp_session:mp_session.disconnect_session()
+	mp_active=false
+	local_team=0
+	return_to_title()
+
+func _try_spy_direct(s,p)->bool:
+	if !mp_active or !mp_session:return covert.direct(s,p)
+	var crew=covert.band()
+	if crew.is_empty():return false
+	var pair=covert.aim(s,p)
+	if pair.is_empty():return false
+	mp_session.submit_command({"t":"spy_order","u":MpCommands.ids_of(chosen,local_team),"kind":pair[0],"tid":pair[1].id})
+	return crew.size()==chosen.size()
+
+func _try_watch_direct(s)->bool:
+	if !mp_active or !mp_session:return combat.watch.direct(s)
+	if chosen.is_empty():return false
+	var t=combat.watch.pick(s)
+	if t==null:return false
+	if t.team<0:
+		if t.gate>=0:send(gates[t.gate].p);return true
+		return false
+	if t.team==local_team and expedition:
+		if !chosen.any(func(u):return u.role=="slinger"):return false
+		mp_session.submit_command({"t":"watch_garrison","u":MpCommands.ids_of(chosen,local_team),"tower":t.id})
+		return true
+	if t.team==1-local_team:
+		mp_session.submit_command({"t":"watch_garrison","u":MpCommands.ids_of(chosen,local_team),"tower":t.id})
+		return true
+	return false
+
+func _try_wolf_direct(s)->bool:
+	if !mp_active or !mp_session:return combat.direct_wolf(s)
+	var wolf=combat.wolf_at(s)
+	if !wolf:return false
+	mp_session.submit_command({"t":"attack_wolf","u":MpCommands.ids_of(chosen,local_team),"wolf":wolf.id})
+	return true
+
 func select_army(talk=true,everyone=false):
 	if rally:rally.blur()
 	if scout:scout.deselect()
 	if village:village.selected=0
 	combat.watch.focused=0
 	if fleet:fleet.deselect()
-	chosen=units.filter(func(u):return u.team==0 and u.hp>0 and !u.ship and !u.garrison and !u.reserved_watch and u.role!="echo" and (everyone or u.role not in ["hand","turncoat"]) and !(mission and mission.is_guest(u)))
+	var me=local_team if mp_active else 0
+	chosen=units.filter(func(u):return u.team==me and u.hp>0 and !u.ship and !u.garrison and !u.reserved_watch and u.role!="echo" and (everyone or u.role not in ["hand","turncoat"]) and !(mission and mission.is_guest(u)))
 	if talk and !chosen.is_empty():mixbus.pick("group",chosen.size(),true)
 func inform(s,t=3.):
 	notice=s
@@ -939,14 +1154,21 @@ func builders():
 	combat.watch.focused=0
 	if !expedition:return
 	if fleet:fleet.deselect()
-	chosen=village.work_group(true)
+	chosen=village.work_group(true,local_team)
 	if chosen.is_empty():
-		reject("No builders available on land." if village.hand_count[0] else "Train a builder with Alt + 2.")
+		reject("No builders available on land." if village.hand_count[local_team] else "Train a builder with Alt + 2.")
 		return
 	mixbus.pick("group",chosen.size(),true)
 	inform("Builders   /   Right-click timber, a site or a damaged building.",3.7)
 func halt():
 	if scout and scout.hold():return
+	if mp_active and mp_session:
+		if fleet and fleet.current:
+			mp_session.submit_command({"t":"halt","craft":fleet.current})
+			return
+		var ids=MpCommands.ids_of(chosen,local_team)
+		if !ids.is_empty():mp_session.submit_command({"t":"halt","u":ids})
+		return
 	trace_intent("halt")
 	if village:village.selected=0
 	if fleet and fleet.halt():return
@@ -975,27 +1197,33 @@ func halt():
 		if u.has("front") and mission and mission.get("front"):mission.front.player_order(u)
 	mixbus.fx("click",.28)
 	inform("Holding here",1.3)
-func foe_at(p):
+func foe_at(p,side=-1):
+	var me=side if side>=0 else (local_team if mp_active else 0)
+	var enemy=1-me
 	var foe=null
 	var kind="unit"
 	var close=.68
 	for o in units:
-		if !o.team or o.ship or o.garrison or o.veil or o.untouchable or o.p.distance_to(p)>close:continue
+		if o.team!=enemy or o.ship or o.garrison or o.veil or o.untouchable or o.p.distance_to(p)>close:continue
 		foe=o
 		close=o.p.distance_to(p)
 	if foe==null and fleet:
-		foe=fleet.near_enemy(p,0,1.05,false)
+		foe=fleet.near_enemy(p,me,1.05,false)
 		kind="craft"
 	if foe==null:
 		foe=combat.watch.near(p)
+		if foe and int(foe.red)!=enemy:foe=null
 		kind="tower"
 	if foe==null and village:
-		foe=village.nearby(p,1,.29)
+		foe=village.nearby(p,enemy,.29)
 		kind="site"
+	if foe==null and !expedition and mp_active and p.distance_to(get_home(enemy))<1.45 and get_hp(enemy)>0.:
+		foe=combat.hearth_red if enemy==1 else combat.hearth
+		kind="hearth"
 	return [kind,foe] if foe else []
-func mark_foe(p):
-	var pair=foe_at(p)
-	return combat.direct(pair[0],pair[1]) if pair else false
+func mark_foe(p,side=-1,unit_group=null):
+	var pair=foe_at(p,side)
+	return combat.direct(pair[0],pair[1],unit_group,side) if pair else false
 func toggle_free_play():
 	if !testing:return
 	if free_play:
@@ -1028,6 +1256,16 @@ func send_to_settler(p):
 func send(p,forced=false,meet=false):
 	if scout and scout.selected:
 		scout.dispatch(p)
+		return
+	if mp_active and mp_session:
+		if !meet and fleet and fleet.current and chosen.is_empty():
+			mp_session.submit_command({"t":"ferry_move","craft":fleet.current,"p":p})
+			return
+		var ids=MpCommands.ids_of(chosen,local_team)
+		if ids.is_empty():
+			reject("Drag over your people or click Army first.")
+			return
+		mp_session.submit_command({"t":"send","u":ids,"p":p,"f":forced,"m":meet})
 		return
 	trace_intent("send_settler" if meet else "send",p,"",forced)
 	if basin.close(p):inform("The oracle relays spells 3, 7 and 9. Space returns home.");return
@@ -1100,65 +1338,79 @@ func deck(page):
 	cancel_target()
 	page_index=page
 	mixbus.fx("click",.3)
-func can_arm(id):
+func can_arm(id,side=-1):
+	var me=side if side>=0 else (local_team if mp_active else 0)
 	if !A.ACTIONS.has(id):return "Unknown order."
-	if id=="campfire":return "" if !chosen.is_empty() else "Select a group to keep watch."
+	if id=="campfire":return "" if !chosen.is_empty() or side>=0 else "Select a group to keep watch."
 	var item=A.ACTIONS[id]
 	if stage_index>=0:
 		var lock=atlas.why(id)
 		if lock!="" and !(worship and worship.gifted(id)):return lock
 	if worship:
-		var hush=worship.why(id)
+		var hush=worship.why(id,me)
 		if hush!="":return hush
 	if item.kind=="boat" and fleet==null:return "No harbour available."
 	if item.kind=="lab":
-		if !testing:return "Enable testing with Alt + P."
-		if id=="tower" and Village.standing_lookouts(self,0)>=Village.LOOKOUT_LIMIT:return Village.LOOKOUT_FULL
+		if !testing or mp_active:return "Enable testing with Alt + P."
+		if id=="tower" and Village.standing_lookouts(self,me)>=Village.LOOKOUT_LIMIT:return Village.LOOKOUT_FULL
 		return ""
 	if !A.allowed(id):return "Switched off in rules.cfg."
 	if id in A.TOWN and !expedition and !(free_play and id in A.VILLAGE_ALL):return "Choose The Long Tide for settlement orders."
-	if id=="work" and village.work_group().is_empty():return "No builders available on land." if village.hand_count[0] else "Train a builder with Alt + 2."
-	if item.kind=="spell" and (respawn>0 or leader==null or leader.hp<=0):return "Your navigator is returning."
-	if item.kind=="spell" and leader.home_phase:return "Your navigator is returning home."
-	if item.kind=="spell" and incantation and incantation.active():return "Wait for the current spell to land."
-	if item.kind=="spell" and (leader.ship or leader.transport):return "Land your navigator before casting."
-	if item.kind=="spell" and (leader.ragdoll or leader.air>.0 or leader.stun>.0 or leader.garrison or leader.debark>0. or leader.drown>0.):return "Wait for your navigator to recover."
-	var held=item.kind=="spell" and worship!=null and worship.held(id)
-	if !testing and !held and mana<light_cost(id):return "You need "+str(light_cost(id))+" light."
-	if !testing and !held and ready_time[id]>0:return "Still recharging."
+	if id=="work" and village.work_group(me!=local_team,me).is_empty():return "No builders available on land." if village.hand_count[me] else "Train a builder with Alt + 2."
+	var lead=get_leader(me)
+	var resp=get_respawn(me)
+	var inc=get_incantation(me)
+	if item.kind=="spell" and (resp>0 or lead==null or lead.hp<=0):return "Your navigator is returning."
+	if item.kind=="spell" and lead.home_phase:return "Your navigator is returning home."
+	if item.kind=="spell" and inc and inc.active():return "Wait for the current spell to land."
+	if item.kind=="spell" and (lead.ship or lead.transport):return "Land your navigator before casting."
+	if item.kind=="spell" and (lead.ragdoll or lead.air>.0 or lead.stun>.0 or lead.garrison or lead.debark>0. or lead.drown>0.):return "Wait for your navigator to recover."
+	var held=item.kind=="spell" and worship!=null and worship.held(id,me)
+	if !testing and !held and get_mana(me)<light_cost(id,me):return "You need "+str(light_cost(id,me))+" light."
+	if !testing and !held and get_ready_time(me)[id]>0:return "Still recharging."
 	if item.kind=="train":
-		var rescue=expedition and id=="hand" and village.hand_count[0]==0 and !training.any(func(job):return job.role=="hand")
-		if player_count+training.size()+int(respawn>0)>=96:return "Your company is at full strength."
-		if !rescue and player_count+training.size()+int(respawn>0)>=(96 if testing else limit):return "No free beds. Expand your village."
-		if training.size()>=5:return "The hearth queue is full."
-	if expedition:return village.requirement(id)
+		var q=get_training(me)
+		var cnt=get_unit_count(me)
+		var lim=get_limit(me)
+		var rescue=expedition and id=="hand" and village.hand_count[me]==0 and !q.any(func(job):return job.role=="hand")
+		if cnt+q.size()+int(resp>0)>=96:return "Your company is at full strength."
+		if !rescue and cnt+q.size()+int(resp>0)>=(96 if testing else lim):return "No free beds. Expand your village."
+		if q.size()>=5:return "The hearth queue is full."
+	if expedition:return village.requirement(id,me)
 	return ""
 func light_cost(id,side=0)->int:
 	return Boatyard.light(self,id,side)
-func charge(id):
-	if lesson and lesson.active:lesson.did(id)
+func charge(id,side=-1):
+	var me=side if side>=0 else (local_team if mp_active else 0)
+	if lesson and lesson.active and me==0:lesson.did(id)
 	if testing:return
 	var item=A.ACTIONS[id]
 	if worship:worship.stores.last=""
-	if item.kind=="spell" and worship and worship.held(id):
-		worship.stores.last=worship.stores.take(0,id)
+	if item.kind=="spell" and worship and worship.held(id,me):
+		worship.stores.last=worship.stores.take(me,id)
 		return
-	ready_time[id]=item.cool
-	mana-=light_cost(id)
-	if expedition:village.wood[0]-=item.get("wood",0)
-func refund(id):
+	get_ready_time(me)[id]=item.cool
+	set_mana(me,get_mana(me)-light_cost(id,me))
+	if expedition:village.wood[me]-=item.get("wood",0)
+func refund(id,side=-1):
+	if mp_active and side<0 and mp_session:
+		mp_session.submit_command({"t":"refund","id":id})
+		return
+	var me=side if side>=0 else (local_team if mp_active else 0)
 	trace_intent("refund",null,id)
-	for j in range(training.size()-1,-1,-1):
-		var job=training[j]
+	var q=get_training(me)
+	for j in range(q.size()-1,-1,-1):
+		var job=q[j]
 		if job.role!=id:continue
-		training.remove_at(j)
-		var prev=mana
-		mana=minf(150.,mana+job.light)
-		if expedition:village.wood[0]+=job.wood
-		inform("%s cancelled   /   %d light returned"%[A.ACTIONS[id].title,roundi(mana-prev)]+("   /   %d timber"%job.wood if job.wood else ""))
-		mixbus.fx("click",.46)
+		q.remove_at(j)
+		var prev=get_mana(me)
+		set_mana(me,minf(150.,prev+job.light))
+		if expedition:village.wood[me]+=job.wood
+		if me==local_team:
+			inform("%s cancelled   /   %d light returned"%[A.ACTIONS[id].title,roundi(get_mana(me)-prev)]+("   /   %d timber"%job.wood if job.wood else ""))
+			mixbus.fx("click",.46)
 		return
-	reject("No "+A.ACTIONS[id].title.to_lower()+" queued.")
+	if me==local_team:reject("No "+A.ACTIONS[id].title.to_lower()+" queued.")
 func arm(id):
 	trace_intent("arm",null,id)
 	if armed==id:
@@ -1171,12 +1423,18 @@ func arm(id):
 	var item=A.ACTIONS[id]
 	armed=""
 	if item.kind=="train":
+		if mp_active and mp_session:
+			mp_session.submit_command({"t":"train","id":id,"prod":rally.source_id(id,local_team) if rally else 0})
+			return
 		charge(id)
 		training.append({"role":id,"producer":rally.source_id(id),"left":.075 if testing else item.duration,"light":0 if testing else item.light,"wood":item.get("wood",0) if expedition and !testing else 0})
 		mixbus.fx("click",.55)
 		inform(item.title+" training   /   "+str(training.size())+" in queue")
 		return
 	if item.kind=="order":
+		if mp_active and mp_session:
+			mp_session.submit_command({"t":"work_call"})
+			return
 		if scout:scout.deselect()
 		village.selected=0
 		village.call_to_work()
@@ -1184,6 +1442,9 @@ func arm(id):
 	if id=="slack":
 		# There is nothing to aim. The sea chooses the ground.
 		armed=""
+		if mp_active and mp_session:
+			mp_session.submit_command({"t":"cast","id":"slack"})
+			return
 		if leader.ship:reject("Bring your navigator ashore first.")
 		else:apply_cast(id,leader.p)
 		return
@@ -1191,9 +1452,10 @@ func arm(id):
 	mixbus.fx("click",.45)
 	expiry=0.
 
-func reason(p,id):
+func reason(p,id,side=-1):
+	var me=side if side>=0 else (local_team if mp_active else 0)
 	if p==null:return "Aim at the world."
-	var why=can_arm(id)
+	var why=can_arm(id,me)
 	if why!="":return why
 	var item=A.ACTIONS[id]
 	if id=="campfire":return council.reason(p) if council else "Choose a place after landing."
@@ -1207,16 +1469,18 @@ func reason(p,id):
 		for u in units:
 			if !u.ship and u.p.distance_to(p)<item.radius+.23:return "Choose a site clear of people."
 		return ""
+	var lead=get_leader(me)
+	var cast_obj=get_casting(me)
 	if item.kind=="spell":
 		if !testing and basin.close(p):
 			return "" if item.get("relay",false) else "The oracle relays Skyfire, Firestorm and Miasma."
-		if !testing and p.distance_to(leader.p)>item.range+casting.MAX_WALK:return "Out of reach. Bring your navigator closer."
-		return spell_site(p,id)
-	elif item.kind=="boat":return fleet.reason(p,id)
-	elif expedition:return village.reason(p,id)
+		if !testing and lead and p.distance_to(lead.p)>item.range+cast_obj.MAX_WALK:return "Out of reach. Bring your navigator closer."
+		return spell_site(p,id,me)
+	elif item.kind=="boat":return fleet.reason(p,id,me)
+	elif expedition:return village.reason(p,id,me)
 	elif id=="lodge":
 		if !world.edits.is_empty():return "Wait for the earth to settle."
-		if p.distance_to(BASE)>11.:return "Build within 11 steps of your hearth."
+		if p.distance_to(get_home(me))>11.:return "Build within 11 steps of your hearth."
 		if world.altitude(p)<.52:return "Build on dry level land."
 		if !world.build_ground(p,id):return "Find flatter ground."
 		for b in world.occupied:
@@ -1225,19 +1489,21 @@ func reason(p,id):
 			if !u.ship and p.distance_to(u.p)<1.15:return "Clear your followers from the site."
 		for b in world.props:
 			if b.p.distance_to(p)<1.3:return "Find a clearing."
-		if construction:return construction.preview(p)
+		var cons=constructions[me] if constructions.size()>me else construction
+		if cons:return cons.preview(p)
 	return ""
 
 # A target can disappear, sink, or become occupied during the chant.
 # Repeat the world checks at launch without billing the cast a second time.
-func spell_site(p,id):
+func spell_site(p,id,side=-1):
+	var me=side if side>=0 else (local_team if mp_active else 0)
 	if mission and mission.has_method("forbids"):
 		var no=mission.forbids(id,p)
 		if no!="":return no
 	if basin.close(p) and A.ACTIONS[id].get("relay",false):return ""
-	if id in A.OMENS:return omens.valid(id,p)
-	if id in A.RITES:return rites.valid(id,p)
-	return keepout.why(id,p) if keepout.shapes(id) else ""
+	if id in A.OMENS:return omens.valid(id,p,me)
+	if id in A.RITES:return rites.valid(id,p,me)
+	return keepout.why(id,p,me) if keepout.shapes(id) else ""
 
 func place_lab(p,id,angle,restoring=false):
 	if !restoring and !world.build_ground(p,id):return false
@@ -1256,6 +1522,12 @@ func invoke(p):
 	trace_intent("invoke",p,armed)
 	var id=armed
 	if id=="":return
+	if mp_active and mp_session:
+		var cmd={"t":"cast","id":id,"p":p}
+		if id=="campfire":cmd["u"]=MpCommands.ids_of(chosen,local_team)
+		mp_session.submit_command(cmd)
+		armed=""
+		return
 	if p!=null and id=="upwell":
 		for ford in active_crossings:
 			if ford.distance_to(p)<keepout.RIPPLE:p=ford
@@ -1302,14 +1574,15 @@ func aim_ritual(u,p,id="",travel=.0):
 	u.spell_left=.31
 	if id!="":fx.casting.release(fx,u,p,id,travel)
 
-func apply_cast(id,p):
+func apply_cast(id,p,side=-1):
+	var me=side if side>=0 else (local_team if mp_active else 0)
 	if id=="campfire":
 		if council:council.post(p)
 		return
 	var item=A.ACTIONS[id]
 	if item.kind=="lab":
-		if !world.build_ground(p,id) or id=="tower" and Village.standing_lookouts(self,0)>=Village.LOOKOUT_LIMIT:
-			reject(Village.LOOKOUT_FULL if world.build_ground(p,id) else "Find flatter ground.")
+		if !world.build_ground(p,id) or id=="tower" and Village.standing_lookouts(self,me)>=Village.LOOKOUT_LIMIT:
+			if me==local_team:reject(Village.LOOKOUT_FULL if world.build_ground(p,id) else "Find flatter ground.")
 			return
 		works.begin(p,id,yaw)
 		if scout:scout.deselect()
@@ -1317,42 +1590,45 @@ func apply_cast(id,p):
 		inform(item.title+" goes up",1.3)
 		return
 	if item.kind=="boat":
-		if fleet.launch(p,id):
-			if scout:scout.deselect()
-			charge(id)
+		if fleet.launch(p,id,me):
+			if scout and me==local_team:scout.deselect()
+			charge(id,me)
 		return
 	if !expedition and id=="lodge":
-		if construction.place(p,item.duration,testing):
-			if scout:scout.deselect()
-			charge(id)
+		var cons=constructions[me] if constructions.size()>me else construction
+		if cons and cons.place(p,item.duration,testing):
+			if scout and me==local_team:scout.deselect()
+			charge(id,me)
 		return
 	if expedition and item.kind in ["build","upgrade"]:
-		if village.place(p,id):
-			if scout:scout.deselect()
-			charge(id)
-			combat.watch.focused=0
-			if fleet:fleet.deselect()
+		if village.place(p,id,me):
+			if scout and me==local_team:scout.deselect()
+			charge(id,me)
+			if me==local_team:
+				combat.watch.focused=0
+				if fleet:fleet.deselect()
 		return
-	if item.kind=="spell":incantation.begin(id,p)
-	else:charge(id)
+	if item.kind=="spell":get_incantation(me).begin(id,p)
+	else:charge(id,me)
 
-func resolve_spell(id,p,origin):
+func resolve_spell(id,p,origin,side=0):
 	if mission and mission.spell_landed(id,p)==true:return
 	fx.hushed=fx.kit!=null and fx.kit.takes(id)
-	_resolve_spell(id,p,origin)
+	_resolve_spell(id,p,origin,side)
 	fx.hushed=false
 
-func _resolve_spell(id,p,origin):
+func _resolve_spell(id,p,origin,side=0):
 	var item=A.ACTIONS[id]
+	var enemy=1-side
 	if basin.has_method("muster") and basin.close(p):basin.muster()
 	if id=="slack":
-		worship.slack.begin(0)
+		worship.slack.begin(side)
 		return
 	if id in A.OMENS:
-		omens.cast(id,p)
+		omens.cast(id,p,side)
 		return
 	if id in A.RITES or id=="miasma":
-		rites.cast(id,p,origin)
+		rites.cast(id,p,origin,side)
 		return
 	match id:
 		"upwell","undertow":
@@ -1362,46 +1638,49 @@ func _resolve_spell(id,p,origin):
 			aftermath.mark(p,"wash",2.32,p-origin,.70 if raise_land else .96)
 			if bridge!=null:climate.spray(p,bridge)
 			else:
-				fx.kit.cast(id,p,p-origin,0,null,{"bridge":false})
+				fx.kit.cast(id,p,p-origin,side,null,{"bridge":false})
 				fx.ritual(p,0 if raise_land else 1,item.radius)
 			fx.burst(p,GOLD if raise_land else CYAN,1.55)
-			mixbus.hero("rise" if raise_land else "rift",p)
-			if raise_land and !mixbus.calls.playing:mixbus.say("risevoice")
-			inform("The seabed rises" if raise_land else "The tide rushes in",1.45)
+			if side==local_team:
+				mixbus.hero("rise" if raise_land else "rift",p)
+				if raise_land and !mixbus.calls.playing:mixbus.say("risevoice")
+				inform("The seabed rises" if raise_land else "The tide rushes in",1.45)
 		"skyfire":
 			if !climate.strike(p):fx.thunder(p)
 			climate.flash=.91
 			climate.thunderlight(p)
 			aftermath.mark(p,"lightning",1.82,p-origin)
 			shake.hit("skyfire",p)
-			bodies.blast(p,1.48,54.,Vector2.ZERO,0,false,true,null,"skyfire")
+			bodies.blast(p,1.48,54.,Vector2.ZERO,side,false,true,null,"skyfire")
 			if basin.close(p):basin.strike(p,item.radius,56.)
 			fx.ritual(p,2,item.radius)
-			mixbus.hero("storm",p,.85)
+			if side==local_team:mixbus.hero("storm",p,.85)
 			if wildlife:wildlife.blast(p,item.radius,56.,4.4,"skyfire",.9)
 			for u in units.duplicate():
-				if u.ship or u.team!=1:continue
+				if u.ship or u.team!=enemy:continue
 				var at=bodies.target_point(u)
 				if at.distance_to(p)<item.radius:
 					u.stun=1.6
 					bodies.burst(u,p,4.35,1.16,.71,"skyfire")
 					hurt(u,56.,false,(at-p).normalized(),"shock")
-			inform("Skyfire   /   Lightning strike",1.7)
+			if side==local_team:inform("Skyfire   /   Lightning strike",1.7)
 		"bloom":
-			bloom(p)
-			inform("Bloom   /   Healing wave",1.7)
+			bloom(p,side)
+			if side==local_team:inform("Bloom   /   Healing wave",1.7)
 		"firestorm":
-			climate.firestorm(p)
-			mixbus.hero("meteor",p,.81)
-			inform("Firestorm   /   Falling embers",2.)
+			climate.firestorm(p,side)
+			if side==local_team:
+				mixbus.hero("meteor",p,.81)
+				inform("Firestorm   /   Falling embers",2.)
 		"earthquake":
 			var tear=world.fracture(p,(p-origin).angle())
 			world.fault_glow=.0 if fx.hushed else 1.
 			fx.kit.cast(id,p,tear)
-			climate.quake(p)
+			climate.quake(p,origin,side)
 			shake.hit("quake",p,1.,p-origin)
-			mixbus.hero("quake",p,.79)
-			inform("Earthquake   /   Molten fault",2.)
+			if side==local_team:
+				mixbus.hero("quake",p,.79)
+				inform("Earthquake   /   Molten fault",2.)
 
 func by_id(id):
 	return roster.get(id)
@@ -1450,8 +1729,11 @@ func hurt(u,amount,pierce=false,velocity=Vector2.ZERO,cause="impact"):
 		if fleet:fleet.release(u)
 	roster.erase(u.id)
 	u.target=-1
-	dead+=int(u.get("home_team",u.team)==1)
-	if u.get("home_team",u.team)==0 and !u.get("mustered",false):player_count-=1
+	dead+=int(u.get("home_team",u.team)==1-local_team)
+	var home_side=u.get("home_team",u.team)
+	if home_side in [0,1] and !u.get("mustered",false):
+		team_count[home_side]=maxi(0,team_count[home_side]-1)
+		if home_side==(local_team if mp_active else 0):player_count=team_count[home_side]
 	chosen.erase(u)
 	waypoints.cancel(u)
 	units.erase(u)
@@ -1459,15 +1741,22 @@ func hurt(u,amount,pierce=false,velocity=Vector2.ZERO,cause="impact"):
 	if u.home_phase:
 		u.home_phase=0
 		omens.view.return_scale(u)
-	if u.hero and !u.team:
-		casting.clear(false)
-		if incantation:incantation.interrupt()
-		respawn=14.
-		mixbus.say("fall",true)
-		if armed!="" and A.ACTIONS[armed].kind=="spell":cancel_target()
-		if worship:worship.fell(u)
-		else:inform("Navigator returning in 14 seconds. Protect the hearth!",5.)
-	elif u.hero and worship:worship.fell(u)
+	if u.hero:
+		var side=u.team
+		if mp_active or side==0:
+			var c_obj=get_casting(side)
+			if c_obj:c_obj.clear(false)
+			var inc_obj=get_incantation(side)
+			if inc_obj:inc_obj.interrupt()
+			team_respawn[side]=14.
+			if side==(local_team if mp_active else 0):
+				respawn=14.
+				mixbus.say("fall",true)
+				if armed!="" and A.ACTIONS[armed].kind=="spell":cancel_target()
+				if worship:worship.fell(u)
+				else:inform("Navigator returning in 14 seconds. Protect the hearth!",5.)
+			elif worship:worship.fell(u)
+		elif worship:worship.fell(u)
 	mixbus.spot("fallen",at,.34,.51,u.id)
 	if rally and u.get("egress"):rally.cancel(u,true)
 	bodies.kill(u,velocity,cause)
@@ -1630,6 +1919,7 @@ func step_unit(u:Dictionary,dt:float):
 	if probe:combat.sampled("u_place",probe)
 func capture(dt):
 	var owned=0
+	var owned_red=0
 	var army=combat.army
 	if army:army.sync()
 	for gate in gates:
@@ -1645,46 +1935,59 @@ func capture(dt):
 				else:foes+=2 if u.hero else 1
 		gate.fight=people>0 and foes>0
 		if foes==0 and people>0:gate.v=minf(1.,gate.v+dt*minf(4,people)*.033)
-		elif people==0 and foes>0:gate.v=maxf(-1.,gate.v-dt*minf(3,foes)*.028)
+		elif people==0 and foes>0:gate.v=maxf(-1.,gate.v-dt*minf(4 if mp_active else 3,foes)*(.033 if mp_active else .028))
 		var prev=gate.own
 		if gate.v==1.:gate.own=1
 		if gate.v==-1.:gate.own=-1
 		if (gate.own==1 and gate.v<=0) or (gate.own==-1 and gate.v>=0):gate.own=0
-		if prev!=gate.own or gate.own==1:mixbus.gate_state(gate.p,prev,gate.own,people,foes)
-		if gate.own==1:
-			owned+=1
-			if foes>0 and people==0 and !gate.get("alert",false):
+		if prev!=gate.own or gate.own==(1-2*local_team):mixbus.gate_state(gate.p,prev,gate.own,people,foes)
+		if gate.own==1:owned+=1
+		elif gate.own==-1:owned_red+=1
+		var mine_own=1-2*local_team
+		var my_here=people if local_team==0 else foes
+		var foe_here=foes if local_team==0 else people
+		if gate.own==mine_own:
+			if foe_here>0 and my_here==0 and !gate.get("alert",false):
 				mixbus.say("watch",true)
 				inform(gate.name+" gate under attack. Send defenders!",3.)
 				gate.alert=true
-			if foes==0:gate.alert=false
+			if foe_here==0:gate.alert=false
 		var col=CYAN if gate.own==1 else (FIRE if gate.own==-1 else GOLD)
 		gate.orb.position=gate_heart(gate)
 		if prev!=gate.own:
 			gate.orb.material_override=fx.gate_light(col)
 			fx.burst(gate.p,col,1.5)
 			if gate.own!=0:fx.ritual(gate.p,4,3.8)
+	team_ranked[0]=owned
+	team_ranked[1]=owned_red
 	if expedition:
-		ranked=owned
+		ranked=team_ranked[local_team if mp_active else 0]
 		return
-	if ranked!=owned:
-		if owned>ranked:
-			mixbus.say("both" if owned==2 else "one",true)
-			inform("Hold both sun gates for 65 seconds." if owned==2 else "One gate lit. Capture the second.",4.)
+	var my_owned=team_ranked[local_team if mp_active else 0]
+	if ranked!=my_owned:
+		if my_owned>ranked:
+			mixbus.say("both" if my_owned==2 else "one",true)
+			inform("Hold both sun gates for 65 seconds." if my_owned==2 else "One gate lit. Capture the second.",4.)
 		else:
 			mixbus.say("lost",true)
 			inform("A sun gate went dark!",3.5)
-		ranked=owned
-	if ranked==2:hold+=dt
-	else:hold=0.
-func completed_lodges():
-	if expedition:return village.completed_lodges[0]
+		ranked=my_owned
+	team_hold[0]=team_hold[0]+dt if owned==2 else 0.
+	team_hold[1]=team_hold[1]+dt if owned_red==2 else 0.
+	hold=team_hold[local_team if mp_active else 0]
+func completed_lodges(side=-1):
+	var me=side if side>=0 else (local_team if mp_active else 0)
+	if expedition:return village.completed_lodges[me]
 	var ready=0
-	for l in lodges:
+	var list=team_lodges[me] if team_lodges.size()>me else lodges
+	for l in list:
 		if l.time<=.0:ready+=1
 	return ready
-func light_income():
-	return tide.income(player_count,village.completed_lodges[0],ranked) if expedition and tide else .44+.045*player_count+.105*completed_lodges()+.3*ranked
+func light_income(side=-1):
+	var me=side if side>=0 else (local_team if mp_active else 0)
+	var cnt=get_unit_count(me)
+	var rnk=team_ranked[me] if mp_active else ranked
+	return tide.income(cnt,village.completed_lodges[me],rnk) if expedition and tide else .44+.045*cnt+.105*completed_lodges(me)+.3*rnk
 # Private performance counters. Keep timings outside game state and exclude
 # the reporting overhead from the following bucket. Disabled during play.
 func _sim_bucket(label:String,began:int)->int:
@@ -1695,6 +1998,7 @@ func sim(dt):
 	var perf_stamp:int=Time.get_ticks_usec() if combat.profile_enabled else 0
 	tick_count+=1
 	elapsed+=dt
+	if climate:climate.sim_step(dt)
 	ai_timer-=dt
 	intro-=dt
 	marking-=dt
@@ -1705,30 +2009,57 @@ func sim(dt):
 	if scout:scout.step(dt)
 	aftermath.step(dt)
 	if perf_stamp:perf_stamp=_sim_bucket("s_world",perf_stamp)
-	casting.step()
+	if mp_active:
+		for c_obj in castings:
+			if c_obj:c_obj.step()
+	else:
+		casting.step()
 	rites.step(dt)
 	omens.step(dt)
 	water.step(dt)
 	if perf_stamp:perf_stamp=_sim_bucket("s_spells",perf_stamp)
 	step_flights(dt)
 	if perf_stamp:perf_stamp=_sim_bucket("s_flights",perf_stamp)
-	for i in ready_time:ready_time[i]=maxf(0.,ready_time[i]-dt)
-	mana=minf(150.,mana+(worship.income(0,dt*light_income(),mana) if worship else dt*light_income()))
-	if expedition and tide:tide.rival.credit(dt)
-	if respawn>0:
-		if testing:respawn=.01
-		respawn-=dt
-		if respawn<=0:
-			leader=spawn(BASE+Vector2(1.97,-1.7),0,true)
-			if !porter.home_door(leader):fx.burst(leader.p,CYAN,1.4)
-			if worship:worship.returned(leader)
-			mixbus.say("returning",true)
-			inform("Navigator returned   /   H to select",3.)
-	if !training.is_empty():
-		training[0].left-=dt
-		if training[0].left<=0:
-			var job=training.pop_front()
-			recruit(job.role,job.get("producer",0))
+	if mp_active:
+		for side in 2:
+			var rt=team_ready_time[side]
+			for i in rt:rt[i]=maxf(0.,rt[i]-dt)
+			team_mana[side]=minf(150.,team_mana[side]+(worship.income(side,dt*light_income(side),team_mana[side]) if worship else dt*light_income(side)))
+			if team_respawn[side]>0:
+				team_respawn[side]-=dt
+				if team_respawn[side]<=0:
+					var spawn_off=Vector2(1.97,-1.7) if side==0 else Vector2(-1.97,1.7)
+					team_leader[side]=spawn(get_home(side)+spawn_off,side,true)
+					if !porter.home_door(team_leader[side]):fx.burst(team_leader[side].p,CYAN if side==0 else FIRE,1.4)
+					if worship:worship.returned(team_leader[side])
+					if side==local_team:
+						mixbus.say("returning",true)
+						inform("Navigator returned   /   H to select",3.)
+			var q=team_training[side]
+			if !q.is_empty():
+				q[0].left-=dt
+				if q[0].left<=0:
+					var job=q.pop_front()
+					recruit(job.role,job.get("producer",0),side)
+	else:
+		for i in ready_time:ready_time[i]=maxf(0.,ready_time[i]-dt)
+		mana=minf(150.,mana+(worship.income(0,dt*light_income(),mana) if worship else dt*light_income()))
+		if expedition and tide:tide.rival.credit(dt)
+		if respawn>0:
+			if testing:respawn=.01
+			respawn-=dt
+			if respawn<=0:
+				leader=spawn(BASE+Vector2(1.97,-1.7),0,true)
+				team_leader[0]=leader
+				if !porter.home_door(leader):fx.burst(leader.p,CYAN,1.4)
+				if worship:worship.returned(leader)
+				mixbus.say("returning",true)
+				inform("Navigator returned   /   H to select",3.)
+		if !training.is_empty():
+			training[0].left-=dt
+			if training[0].left<=0:
+				var job=training.pop_front()
+				recruit(job.role,job.get("producer",0),0)
 	if perf_stamp:perf_stamp=_sim_bucket("s_economy",perf_stamp)
 	if worship and worship.slack.on:pass
 	elif expedition:
@@ -1739,6 +2070,14 @@ func sim(dt):
 		if fleet and tick_count%40==0:Boatyard.mend(self)
 		if mission:mission.step(dt)
 		elif tide:tide.step(dt)
+	elif mp_active:
+		for side in 2:
+			team_limit[side]=4+4*completed_lodges(side)
+			team_regen[side]+=dt
+			if team_regen[side]>maxf(17.,36.-2.*completed_lodges(side)):
+				team_regen[side]=0.
+				if team_count[side]+team_training[side].size()+int(team_respawn[side]>0)<mini(96,team_limit[side]):recruit("guardian",0,side)
+			if constructions[side]:constructions[side].step(dt)
 	else:
 		regen+=dt
 		if regen>maxf(17.,36.-2.*completed_lodges()):
@@ -1768,27 +2107,47 @@ func sim(dt):
 	if perf_stamp:perf_stamp=_sim_bucket("s_bodies",perf_stamp)
 	capture(dt)
 	if perf_stamp:perf_stamp=_sim_bucket("s_gates",perf_stamp)
-	if incantation:incantation.step()
+	if mp_active:
+		for inc_obj in incantations:
+			if inc_obj:inc_obj.step()
+	elif incantation:incantation.step()
 	if flightlife:flightlife.step()
 	if perf_stamp:perf_stamp=_sim_bucket("s_birds",perf_stamp)
 	if covenant:covenant.step()
 	if perf_stamp:perf_stamp=_sim_bucket("s_priests",perf_stamp)
-	if testing:
+	sync_local_aliases()
+	if testing and !mp_active:
 		hp=480.
 		mana=150.
 		if free_play and village:village.wood[0]=maxi(village.CAP,village.wood[0])
 	elif expedition:
 		if mission:mission.resolve(dt)
 		elif tide:tide.resolve(dt)
-		elif hp<=0 or village.red_health<=0:finish(hp>0)
+		elif hp<=0 or village.red_health<=0:
+			mp_winner=0 if hp>0 else 1
+			finish(mp_winner==local_team)
+	elif mp_active:
+		if hp<=0:
+			mp_winner=1
+			finish(1==local_team)
+		elif team_hp[1]<=0:
+			mp_winner=0
+			finish(0==local_team)
+		elif team_hold[0]>=GOAL:
+			mp_winner=0
+			finish(0==local_team)
+		elif team_hold[1]>=GOAL:
+			mp_winner=1
+			finish(1==local_team)
 	elif hp<=0 or hold>=GOAL:finish(hp>0)
 	if perf_stamp:combat.sampled("s_end",perf_stamp)
-func recruit(role="guardian",producer=0):
-	var u=rally.recruit(role,producer)
+func recruit(role="guardian",producer=0,side=0):
+	var u=rally.recruit(role,producer,side)
 	if u!=null:
 		if mission:mission.recruit_ready(u)
-		mixbus.say(role)
-		mixbus.welcome(u.p,role)
+		if side==(local_team if mp_active else 0):
+			mixbus.say(role)
+			mixbus.welcome(u.p,role)
 var result_wait=.0
 var celebration
 var victory_line=""
@@ -1823,7 +2182,7 @@ func finish(won):
 	hud.visible=true
 	state="won" if won else "lost"
 	final_t=0.
-	result_wait=1.53 if hp<=.0 or (expedition and village and village.red_health<=.0) else .0
+	result_wait=1.53 if hp<=.0 or (mp_active and team_hp[1]<=.0) or (expedition and village and village.red_health<=.0) else .0
 	mixbus.hot=false
 	if won:
 		victory_line="wontide" if expedition else "wontwin"
@@ -1835,7 +2194,7 @@ func finish(won):
 	chosen.clear()
 	drag=null
 	rotating=false
-	focus=tide.final_focus if expedition and tide else (GATES[1] if won else BASE)
+	focus=tide.final_focus if expedition and tide else (GATES[1] if won else get_home(local_team if mp_active else 0))
 	zoom=20.
 	board.process_mode=Node.PROCESS_MODE_DISABLED
 	celebration=preload("res://celebration.gd").new(self,result_wait) if won and story.is_empty() else null
@@ -1854,6 +2213,7 @@ func finish(won):
 # scene. The synchronous menu() path is also used during save rollback.
 func return_to_title():
 	if booting or exit_requested:return
+	if mp_active and mp_session:mp_session.disconnect_session()
 	if stage_index>=0:atlas.leave()
 	if lesson:lesson.stop()
 	if port==null:
@@ -1884,6 +2244,9 @@ func menu():
 	expiry=0.
 	new_match(true)
 func pause_game():
+	if mp_active and mp_session:
+		mp_session.request_toggle_pause()
+		return
 	photo=false
 	hud.visible=true
 	if state=="play":
@@ -1972,6 +2335,9 @@ func watch_pace(dt:float):
 	if fx.kit and fx.kit.thrift>.0:fx.kit.thrift=1.-.4*strain
 
 func run_ticks(dt:float):
+	if mp_active and mp_session:
+		mp_session.tick_drive(dt)
+		return
 	var rate:float=settings.speed
 	frame_pace=lerpf(frame_pace,minf(dt,.1),.12)
 	watch_pace(dt)
@@ -1997,6 +2363,7 @@ func run_ticks(dt:float):
 	if state=="play" and combat.army and Looks.on("smooth_walk"):combat.army.glide(clampf(step_bank*40.,.0,1.))
 
 func _process(dt):
+	if mp_session:mp_session.poll()
 	if constructing or exit_requested:return
 	var watch=qa.timing if qa else null
 	if watch:watch.mark("before_main")
@@ -2137,7 +2504,8 @@ const TAP_FLICK=30. # and this far in a quick one
 const TAP_QUICK=190
 var press_at=0
 func tappable(u):
-	return !u.team and u.hp>.0 and !u.ship and !u.garrison and u.role!="echo" and !(mission and mission.is_guest(u)) and visible_at(u.p)
+	var me=local_team if mp_active else 0
+	return u.team==me and u.hp>.0 and !u.ship and !u.garrison and u.role!="echo" and !(mission and mission.is_guest(u)) and visible_at(u.p)
 
 func body_line(u)->Array:
 	var up:Vector3=world.up(u.p)
@@ -2195,7 +2563,7 @@ func choose_box(a,b,append,held=0):
 	var best=null
 	if !box and held:
 		best=by_id(held)
-		if !best or best.team or (mission and mission.is_guest(best)) or best.hp<=.0 or best.ship or best.garrison or best.role=="echo" or !visible_at(best.p):return
+		if !best or best.team!=(local_team if mp_active else 0) or (mission and mission.is_guest(best)) or best.hp<=.0 or best.ship or best.garrison or best.role=="echo" or !visible_at(best.p):return
 	if !box and !best and !append and hud.offer_settler(b):return
 	if rally:rally.blur()
 	if scout:scout.deselect()
@@ -2242,12 +2610,26 @@ func watch_scout():
 func go_home():
 	if scout:scout.deselect()
 	tracking=false
-	focus=BASE
+	focus=get_home(local_team if mp_active else 0)
 	bearing=0.
 	zoom=25.
 func _input(e):
 	if pointer:pointer.notice(e)
 	if !is_instance_valid(hud) or booting or exit_requested:return
+	if mp_lobby and mp_lobby.is_open():
+		if e is InputEventKey and e.pressed and !e.echo and e.keycode==KEY_ESCAPE:
+			mp_lobby.close_lobby()
+			get_viewport().set_input_as_handled()
+		return
+	if mp_active and mp_lobby and mp_lobby.is_chat_focused():
+		if e is InputEventKey and e.pressed and !e.echo and e.keycode==KEY_ESCAPE:
+			mp_lobby.toggle_game_chat()
+			get_viewport().set_input_as_handled()
+		return
+	if mp_active and state=="play" and mp_lobby and e is InputEventKey and e.pressed and !e.echo and e.keycode in [KEY_ENTER,KEY_KP_ENTER] and !e.alt_pressed:
+		mp_lobby.toggle_game_chat()
+		get_viewport().set_input_as_handled()
+		return
 	if mission and mission.tale.voice and mission.tale.voice.event(e):
 		get_viewport().set_input_as_handled()
 		return
@@ -2282,6 +2664,9 @@ func _input(e):
 			return
 		if hud.has_method("menu_key") and hud.menu_key(e):return
 		if e.keycode==KEY_P and e.alt_pressed and state in ["play","pause"]:
+			if mp_active:
+				inform("Test mode is disabled in Multiplayer.",2.5)
+				return
 			if testing:end_free_play()
 			testing=!testing
 			armed=""
@@ -2303,6 +2688,9 @@ func _input(e):
 		if e.keycode==KEY_F10 and state=="play":photo=!photo;hud.visible=!photo;return
 		if e.keycode==KEY_F3:stats=!stats
 		if e.ctrl_pressed and e.keycode in [KEY_S,KEY_L]:
+			if mp_active:
+				inform("Save/Load is disabled in Multiplayer.",2.5)
+				return
 			if e.keycode==KEY_S:archive.save()
 			else:archive.restore()
 			return
@@ -2311,7 +2699,11 @@ func _input(e):
 			expedition=e.keycode==KEY_L
 			begin()
 			return
+		if state=="menu" and e.keycode==KEY_V and !e.ctrl_pressed and !e.alt_pressed and !e.meta_pressed:
+			if mp_lobby:mp_lobby.open_lobby()
+			return
 		if e.keycode==KEY_R and state=="pause":
+			if mp_active:return
 			if mission:atlas.launch(stage_index)
 			else:
 				repeat_seed=true
@@ -2325,7 +2717,8 @@ func _input(e):
 				armed=""
 			elif casting and casting.id!="" and state=="play":
 				trace_intent("abort")
-				casting.abort()
+				if mp_active and mp_session:mp_session.submit_command({"t":"abort_cast"})
+				else:casting.abort()
 			elif state=="play" and scout and scout.selected:scout.deselect()
 			elif state=="play" and rally and rally.selected():rally.blur()
 			else:pause_game()
@@ -2362,7 +2755,9 @@ func _input(e):
 				bearing=0.
 				zoom=21.
 				inform("The outlying shrine   /   Space   Home",4.)
-			KEY_P:pause_game()
+			KEY_P:
+				if mp_active and mp_session:mp_session.request_toggle_pause()
+				else:pause_game()
 			KEY_F:select_army()
 			KEY_SPACE:go_home()
 			KEY_R:
@@ -2373,7 +2768,9 @@ func _input(e):
 				if mission:mission.visit()
 				elif tide:tide.visit()
 			KEY_DELETE:
-				if village and hud.orders.can_cancel_site():village.cancel_site()
+				if village and hud.orders.can_cancel_site():
+					if mp_active and mp_session:mp_session.submit_command({"t":"cancel_site","site":village.selected})
+					else:village.cancel_site()
 				elif fleet and fleet.raising:fleet.raising.cancel()
 			KEY_O:
 				combat.watch.focused=0
@@ -2381,8 +2778,13 @@ func _input(e):
 					fleet.cycle()
 					if scout and fleet.selected():scout.deselect()
 			KEY_U:
-				if combat.watch.selected():combat.watch.release(combat.watch.selected())
-				elif fleet:fleet.unload()
+				if combat.watch.selected():
+					var wt=combat.watch.selected()
+					if mp_active and mp_session:mp_session.submit_command({"t":"watch_release","tower":wt.id})
+					else:combat.watch.release(wt)
+				elif fleet:
+					if mp_active and mp_session and fleet.current:mp_session.submit_command({"t":"ferry_move","craft":fleet.current,"unload":true})
+					else:fleet.unload()
 			KEY_H:
 				if respawn>0 or leader==null:return
 				if rally:rally.blur()
@@ -2403,7 +2805,7 @@ func _input(e):
 			KEY_TAB:
 				tracking=false
 				zoom=25. if zoom>55. else 122.
-				focus=BASE if zoom<55. else Vector2(0,0)
+				focus=get_home(local_team if mp_active else 0) if zoom<55. else Vector2(0,0)
 			KEY_T:
 				if scout and scout.selected and !tracking:scout.follow()
 				else:tracking=!tracking
@@ -2428,7 +2830,8 @@ func _input(e):
 					combat.watch.focused=0
 					if fleet:fleet.deselect()
 					if village:village.selected=0
-					chosen=groups[e.keycode].filter(func(u):return u.hp>0 and !u.team and !u.ship and !u.garrison and !u.reserved_watch)
+					var me_grp=local_team if mp_active else 0
+					chosen=groups[e.keycode].filter(func(u):return u.hp>0 and u.team==me_grp and !u.ship and !u.garrison and !u.reserved_watch)
 					if chosen.is_empty() and fleet and fleet.take_over(groups[e.keycode]):return
 					if !chosen.is_empty():mixbus.pick("group",chosen.size(),true)
 	if e is InputEventMouseMotion and rotating and state=="play":
@@ -2465,7 +2868,10 @@ func _input(e):
 			if !scout.dispatch(p):reject("Choose a destination on the world.")
 			return
 		if rally and rally.selected():
-			rally.right(s,p)
+			if mp_active and mp_session:
+				var rsite=rally.current()
+				if rsite:mp_session.submit_command({"t":"rally","prod":rsite.id,"p":p,"clear":rally.is_reset(s,p)})
+			else:rally.right(s,p)
 			return
 		if fleet and fleet.current and chosen.is_empty() and !e.shift_pressed and fleet.right_on_self(s):return
 		if village and !chosen.is_empty():village.selected=0
@@ -2473,17 +2879,24 @@ func _input(e):
 		if stone:
 			send(stone.p)
 			return
-		if !chosen.is_empty() and !e.shift_pressed and (e.ctrl_pressed or e.alt_pressed) and p!=null:waypoints.command(p,e.alt_pressed)
-		elif !e.shift_pressed and covert and expedition and p!=null and covert.direct(s,p):return
-		elif !e.shift_pressed and combat.watch.direct(s):return
-		elif !e.shift_pressed and !e.ctrl_pressed and !e.alt_pressed and !chosen.is_empty() and combat.direct_wolf(s):return
+		if !chosen.is_empty() and !e.shift_pressed and (e.ctrl_pressed or e.alt_pressed) and p!=null:
+			if mp_active and mp_session:mp_session.submit_command({"t":"waypoint","u":MpCommands.ids_of(chosen,local_team),"p":p,"patrol":e.alt_pressed})
+			else:waypoints.command(p,e.alt_pressed)
+		elif !e.shift_pressed and covert and expedition and p!=null and _try_spy_direct(s,p):return
+		elif !e.shift_pressed and _try_watch_direct(s):return
+		elif !e.shift_pressed and !e.ctrl_pressed and !e.alt_pressed and !chosen.is_empty() and _try_wolf_direct(s):return
 		elif !e.shift_pressed and !e.ctrl_pressed and !e.alt_pressed and !chosen.is_empty() and hud.offer_settler(s,true):return
 		elif fleet and !chosen.is_empty() and !e.shift_pressed:
 			var ferry=fleet.at_screen(s,false)
 			if ferry:
 				trace_intent("ferry",null,"",false,ferry.id)
-				if !ferry.team:fleet.request(ferry,chosen.duplicate())
-				else:mark_foe(ferry.p)
+				var me_ferry=local_team if mp_active else 0
+				if ferry.team==me_ferry:
+					if mp_active and mp_session:mp_session.submit_command({"t":"ferry_board","craft":ferry.id,"u":MpCommands.ids_of(chosen,me_ferry)})
+					else:fleet.request(ferry,chosen.duplicate())
+				else:
+					if mp_active and mp_session:mp_session.submit_command({"t":"send","u":MpCommands.ids_of(chosen,me_ferry),"p":ferry.p,"f":false,"m":false})
+					else:mark_foe(ferry.p)
 				return
 			p=hud.project_point(s,p)
 			if p!=null:send(p,false)

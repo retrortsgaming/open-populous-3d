@@ -174,6 +174,7 @@ func reset_timer(initial=false):
 	next_auto=delay+(.0 if initial else g.elapsed)
 
 func can_save():
+	if g.get("mp_active"):return false
 	if g.stage_index>=0 and g.atlas_log and g.atlas_log.protected_profile:return false
 	if g.cinema and g.cinema.active():return false
 	return !locked() and storage(active_slot()).write_enabled and !restoring and writer==null and g.state in ["play","pause"] and !g.booting and !g.exit_requested
@@ -218,6 +219,9 @@ func read_slot(slot,report,rows=null):
 	return {}
 
 func save(slot="manual"):
+	if g.get("mp_active"):
+		if slot!="auto":notice("Saving is disabled in Multiplayer.")
+		return false
 	if slot not in SLOTS or (slot=="campaign" and g.stage_index<0):return false
 	var announce=slot!="auto"
 	if g.stage_index>=0:slot="campaign"
@@ -284,6 +288,9 @@ func join():
 	if announce_save:notice("Game saved: "+sentence(slot,result.label))
 
 func restore(slot="",already_protected=false):
+	if g.get("mp_active"):
+		notice("Loading saves is disabled in Multiplayer.")
+		return false
 	if slot=="":slot=active_slot()
 	var bank=storage(slot)
 	if slot not in SLOTS or restoring or g.booting or g.exit_requested:return false

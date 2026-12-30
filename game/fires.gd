@@ -128,15 +128,16 @@ func valid_target(domain,record):
 	if domain=="tower":return !record.get("site",0)
 	if record.kind=="hearth":
 		var side=record.team if domain=="site" else record.side
-		if !side and (g.testing or g.hp<=.0):return false
+		if (g.mp_active or !side) and (g.testing or g.get_hp(side)<=.0):return false
 		if side and g.get("mission") and g.mission.shields_rival():return false
 	if domain=="site":
 		return record.kind in SITE_ROOFS and record.state in ["ready","upgrading"] and g.village.health(record)>.0
 	if !record.alive or record.kind not in POST_ROOFS:return false
-	if !g.expedition and record.kind=="house" and !record.side:
-		for lodge in g.lodges:
+	if !g.expedition and record.kind=="house" and (g.mp_active or !record.side):
+		var l_list=g.team_lodges[record.side] if g.mp_active else g.lodges
+		for lodge in l_list:
 			if lodge.p==record.p and lodge.time>.0:return false
-	if record.side==1 and g.get("twin") and g.twin.unfinished(record.p):return false
+	if !g.mp_active and record.side==1 and g.get("twin") and g.twin.unfinished(record.p):return false
 	return true
 
 func rainy():
@@ -228,7 +229,7 @@ func strike(domain,r,cause):
 var warned=-99.
 func share(domain,r)->float:
 	if domain=="site":return g.village.health(r)/maxf(1.,r.max)
-	if domain=="post" and r.kind=="hearth" and !r.side:return g.hp/maxf(1.,r.max)
+	if domain=="post" and r.kind=="hearth" and (g.mp_active or !r.side):return g.get_hp(r.side)/maxf(1.,r.max)
 	return r.hp/maxf(1.,r.max)
 
 func watch():
@@ -297,7 +298,7 @@ func pulse(b):
 		detach(b.roof,b.owner)
 		return
 	var life=g.village.health(target) if b.roof=="site" else target.hp
-	if b.roof=="post" and target.kind=="hearth" and !target.side:life=g.hp
+	if b.roof=="post" and target.kind=="hearth" and (g.mp_active or !target.side):life=g.get_hp(target.side)
 	var cause="fire" if life<=ROOF_DAMAGE else "smoulder"
 	match b.roof:
 		"site":g.village.damage(target,ROOF_DAMAGE,Vector2.ZERO,cause,true)

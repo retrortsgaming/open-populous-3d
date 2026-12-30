@@ -289,7 +289,7 @@ func _gifts(now):
 	for i in range(gifts.size()-1,-1,-1):
 		var f=gifts[i]
 		var t=now-f.born
-		var hero=g.leader if !f.side else g.by_id(g.tide.rival.s.hero if g.tide and g.tide.rival else 0)
+		var hero=g.get_leader(f.side) if g.mp_active else (g.leader if !f.side else g.by_id(g.tide.rival.s.hero if g.tide and g.tide.rival else 0))
 		var end=w.spot(g.BASE if !f.side else g.RED,2.2)
 		if hero and hero.hp>.0 and !hero.ship:end=hero.node.position+w.up(hero.p)*.55
 		var up=f.from.normalized()

@@ -154,6 +154,9 @@ func render(_dt):
 			if hero:hero.model.scale=Vector3.ONE*.46*(.06+.94*smoothstep(.0,.62,back))
 
 func _hero(side):
+	if g.mp_active:
+		var lead=g.get_leader(side)
+		return lead if lead and lead.hp>.0 else null
 	if !side:return g.leader if g.leader and g.leader.hp>.0 else null
 	return g.by_id(g.tide.rival.s.hero) if g.tide and g.tide.rival else (g.twin.hero if g.get("twin") else null)
 

@@ -413,8 +413,9 @@ func resource(y,id,name0,value,show,tone,frac):
 	h.label(h.strong,show,209,y,18,col,2)
 	bar(id,22,y+7,187,5,frac,tone)
 func counters():
-	var hp=clampi(ceili(g.hp/4.8),0,100)
-	resource(238,"hearth","Hearth",hp,str(hp)+"%",Color("f34d24") if hp<38 or g.home_flash>0 else Color("62c80d"),g.hp/480.)
+	var my_hp=g.get_hp(g.local_team)
+	var hp=clampi(ceili(my_hp/4.8),0,100)
+	resource(238,"hearth","Hearth",hp,str(hp)+"%",Color("f34d24") if hp<38 or g.home_flash>0 else Color("62c80d"),my_hp/480.)
 	resource(274,"light","Light",g.mana,"Max" if g.testing else str(int(g.mana)),Color("20aefe"),g.mana/150.)
 	var box=h.population_box(g)
 	var limit=96 if g.testing else g.limit
@@ -428,7 +429,7 @@ func counters():
 	if g.expedition:
 		h.buttons.append(["builders",CREW_CHIP])
 		wash("builders",CREW_CHIP)
-		var wood=g.village.wood[0]
+		var wood=g.village.wood[g.local_team]
 		mark("timber",Vector2(152 if wood>=100 else 157,309),24)
 		h.label(h.strong,wood,209,316,18,change("timber",wood,1.,INK),2,42)
 	else:h.label(h.strong,"People",49,316,17,INK)
@@ -569,7 +570,7 @@ func card(id,i):
 		var price=g.light_cost(id)
 		h.label(h.strong,price,cx-17,cost_y,14,lack if !g.testing and g.mana<price else (Color("0d5a3a") if price<item.light and !active else col),1)
 		mark("timber",Vector2(cx+10,cost_y-5),16)
-		h.label(h.strong,item.wood,cx+30,cost_y,14,lack if !g.testing and g.village.wood[0]<item.wood else col,1)
+		h.label(h.strong,item.wood,cx+30,cost_y,14,lack if !g.testing and g.village.wood[g.local_team]<item.wood else col,1)
 	elif item.light:
 		if wide:mark("light",Vector2(cx-13,cost_y-5),16)
 		h.label(h.strong,item.light,cx+7 if wide else cx,cost_y,14,lack if !g.testing and g.mana<item.light else col,1)

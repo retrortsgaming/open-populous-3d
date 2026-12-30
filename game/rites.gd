@@ -229,8 +229,9 @@ func cast(id,p,origin,side=0):
 	else:
 		g.mixbus.spot(cue,p,.51,.19)
 		g.mixbus.s45.release(g.mixbus,cue,p,.8)
-	if side==0:g.inform(g.A.ACTIONS[id].title+"   /   "+short_effect(id),2.3)
-	elif g.distance_gain(p)>.35:g.inform("Ember cast   /   "+g.A.ACTIONS[id].title,1.5)
+	var me_r=g.local_team if g.mp_active else 0
+	if side==me_r:g.inform(g.A.ACTIONS[id].title+"   /   "+short_effect(id),2.3)
+	elif g.distance_gain(p)>.35:g.inform(("Rival" if g.mp_active else "Ember")+" cast   /   "+g.A.ACTIONS[id].title,1.5)
 func short_effect(id):
 	return {"tsunami":"Clear the breaking wave","gale":"Wind breaks in one second","ward":"The ring protects your people","veil":"Stay quiet to remain hidden","terrace":"The land levels out","purify":"Poison and stuns cleared","caldera":"Leave the rim before the eruption","echo":"A lure draws fire","tempest":"Storm moving forward","rally":"Faster movement and attacks","miasma":"Poison cloud"}[id]
 func remove_zone(z):
@@ -301,11 +302,11 @@ func _resolve(z):
 	var id=z.id
 	if id=="gale":
 		_gust(z)
-		if z.side==0 and z.pulse==0:g.inform("Gale   /   Winds released",1.24)
+		if z.side==(g.local_team if g.mp_active else 0) and z.pulse==0:g.inform("Gale   /   Winds released",1.24)
 		z.next=z.next+.2 if z.pulse<6 else 99.
 	elif id=="miasma":
 		z.next+=.5
-		if z.side==0 and g.basin.close(z.p):g.basin.strike(z.p,z.r,4.,"miasma")
+		if (g.mp_active or z.side==0) and g.basin.close(z.p):g.basin.strike(z.p,z.r,4.,"miasma")
 		if g.wildlife:g.wildlife.blast(z.p,z.r,4.,.0,"miasma")
 		for u in g.units.duplicate():
 			if u.ship or u.team==z.side or u.clean>0.:continue
@@ -321,7 +322,7 @@ func _resolve(z):
 		if z.pulse==0:
 			w.sculpt(z.p,true)
 			fires.lava(z.p,z.side)
-			if z.side==0:g.inform("Caldera   /   Eruption",2.)
+			if z.side==(g.local_team if g.mp_active else 0):g.inform("Caldera   /   Eruption",2.)
 		var radius=z.r*(.64+.18*z.pulse)
 		if visuals[z.token].has("look_b"):visuals[z.token].look_b.pulse(z.pulse,z.p,.0)
 		else:g.fx.fronts.hit(z.p,g.fx.fronts.VENT,radius,z.dir.angle())

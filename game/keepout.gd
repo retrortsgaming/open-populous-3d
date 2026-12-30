@@ -72,8 +72,8 @@ func wants(id,p,side):
 # {p, size, name}. sea: a place on the water. road: only has to stay in reach.
 # loose: not even that.
 func places(side=0)->Array:
-	var list=[{"p":g.BASE,"size":1.3,"name":"your hearth" if side==0 else "the hearth","road":side!=0,"home":true},
-		{"p":g.RED,"size":1.2,"name":"the rival hearth","road":side==0}]
+	var list=[{"p":g.BASE,"size":1.3,"name":"your hearth" if side==0 else "the rival hearth","road":side!=0,"home":side==0},
+		{"p":g.RED,"size":1.2,"name":"your hearth" if side==1 else "the rival hearth","road":side==0,"home":side==1}]
 	# In a free match the rival's road may be flooded: that navigator has Upwell.
 	list[1].loose=g.stage_index<0
 	for gate in g.gates:

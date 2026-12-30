@@ -95,7 +95,7 @@ func resume():
 	for u in g.units:
 		var plan=u.get("chain",{})
 		if plan.is_empty():continue
-		if u.team or u.ship or u.transport or u.get("garrison",0) or u.get("reserved_watch",0) or u.role=="echo" or plan.get("marks",[]).is_empty() or plan.index< -1 or plan.index>=plan.marks.size():
+		if (!g.mp_active and u.team) or u.ship or u.transport or u.get("garrison",0) or u.get("reserved_watch",0) or u.role=="echo" or plan.get("marks",[]).is_empty() or plan.index< -1 or plan.index>=plan.marks.size():
 			u.chain={}
 			continue
 		owners[u.id]=true
@@ -189,8 +189,9 @@ func sentry(u,center,spot,lit):
 	active=owners.size()
 	return true
 
-func join(u,p,patrol,preview=false):
-	if u.team or u.ship or u.get("garrison",0) or u.get("reserved_watch",0) or u.role=="echo" or u.hp<=0 or u.get("drown",.0)>0. or u.get("panic",0) or u.get("home_phase",0):return -1
+func join(u,p,patrol,preview=false,side=-1):
+	var team_side:int=side if side>=0 else (g.local_team if g.mp_active else 0)
+	if u.team!=team_side or u.ship or u.get("garrison",0) or u.get("reserved_watch",0) or u.role=="echo" or u.hp<=0 or u.get("drown",.0)>0. or u.get("panic",0) or u.get("home_phase",0):return -1
 	var old=u.get("chain",{})
 	# Appending to a permanent stop would silently strand the new order.
 	var leaving=old.has("fire") or old.has("stone")
@@ -240,14 +241,16 @@ func join(u,p,patrol,preview=false):
 func preview(p,patrol=false)->bool:
 	return propose(p,patrol,true)
 
-func command(p,patrol=false):
+func command(p,patrol=false,side=-1,unit_group=null):
 	if g.get("journal_hook"):g.trace_intent("waypoint",p,"",patrol)
-	propose(p,patrol,false)
+	propose(p,patrol,false,side,unit_group)
 
-func propose(p,patrol,probe)->bool:
-	if p==null or g.chosen.is_empty():return false
+func propose(p,patrol,probe,side=-1,unit_group=null)->bool:
+	var team_side:int=side if side>=0 else (g.local_team if g.mp_active else 0)
+	var src:Array=unit_group if unit_group!=null else g.chosen
+	if p==null or src.is_empty():return false
 	if g.basin.close(p):
-		if !probe:g.reject("Choose an island outside Oracle Basin.")
+		if !probe and team_side==(g.local_team if g.mp_active else 0):g.reject("Choose an island outside Oracle Basin.")
 		return false
 	var shrine=false
 	for gate in g.gates:
@@ -256,13 +259,13 @@ func propose(p,patrol,probe)->bool:
 			shrine=true
 			break
 	if !shrine and w.altitude(p)<.12:
-		if !probe:g.reject("Mark dry ground. Raise a crossing first.")
+		if !probe and team_side==(g.local_team if g.mp_active else 0):g.reject("Mark dry ground. Raise a crossing first.")
 		return false
 	var largest=0
 	var accepted=0
 	var refused=-1
 	var target=p
-	var source=g.chosen.duplicate()
+	var source=src.duplicate()
 	for j in source.size():
 		var radial=Vector2.from_angle(2.4*j)*(1.85+minf(1.59,.094*j) if shrine else .52*sqrt(j))
 		var aim=w.nearest(p+radial,3)
@@ -272,7 +275,7 @@ func propose(p,patrol,probe)->bool:
 		if !shrine:
 			aim=stance(aim)
 			if source.size()==1:target=aim
-		var n=join(source[j],aim,patrol,probe)
+		var n=join(source[j],aim,patrol,probe,team_side)
 		if n>0:
 			if probe:return true
 			accepted+=1
@@ -281,15 +284,17 @@ func propose(p,patrol,probe)->bool:
 	if probe:return false
 	active=owners.size()
 	if !accepted:
-		g.reject({-5:"Wait for landing or recovery to start a route.",-4:"No route between those points. Raise a crossing.",-3:"Route full. Eight stops per person.",-2:"Choose a point farther along."}.get(refused,"Select people standing on land."))
+		if team_side==(g.local_team if g.mp_active else 0):
+			g.reject({-5:"Wait for landing or recovery to start a route.",-4:"No route between those points. Raise a crossing.",-3:"Route full. Eight stops per person.",-2:"Choose a point farther along."}.get(refused,"Select people standing on land."))
 		return false
-	g.clickmark=target
-	g.marking=1.25
-	g.mixbus.say("move")
-	g.mixbus.pick("move")
-	var title="Patrol" if patrol else "Queued"
-	var stops="1 stop" if largest==1 else str(largest)+" stops"
-	g.inform("%s   /   %d of %d   /   %s   /   Backspace to halt"%[title,accepted,source.size(),stops],2.3)
+	if team_side==(g.local_team if g.mp_active else 0):
+		g.clickmark=target
+		g.marking=1.25
+		g.mixbus.say("move")
+		g.mixbus.pick("move")
+		var title="Patrol" if patrol else "Queued"
+		var stops="1 stop" if largest==1 else str(largest)+" stops"
+		g.inform("%s   /   %d of %d   /   %s   /   Backspace to halt"%[title,accepted,source.size(),stops],2.3)
 	return true
 
 func step(_dt):
@@ -303,7 +308,7 @@ func step(_dt):
 		if a.is_empty():
 			owners.erase(id)
 			continue
-		if u.team or u.ship or u.transport or u.get("garrison",0) or u.get("reserved_watch",0) or u.pin or u.hp<=0 or (u.role=="hand" and u.auto_work):
+		if (!g.mp_active and u.team) or u.ship or u.transport or u.get("garrison",0) or u.get("reserved_watch",0) or u.pin or u.hp<=0 or (u.role=="hand" and u.auto_work):
 			cancel(u)
 			continue
 		if a.check>g.elapsed:continue

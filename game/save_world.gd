@@ -5,7 +5,7 @@ extends RefCounted
 # Instanced props are addressed by their seeded order, never GPU instance IDs.
 const ROOTS=["phase","timer","fault_age","revision","edits","occupied"]
 const SHADERS=["fault_axis","heat","bridge_axis","formed","clock","sites","site_count"]
-const WEATHER=["state","strength","storm","dusk","spring","erupt","override_weather",
+const WEATHER=["state","sim_state","sim_dusk","sim_erupt","sim_spring","sim_storm","strength","storm","dusk","spring","erupt","override_weather",
 	"phase","embers_time","tower_tick","ground_rev","flash","had_snow","time","scout_fade"]
 const CAMPS=["wood","beds","halls","wood_in","harms","spent","next_site","job_tick",
 	"show_lots","selected","warn_time","hand_count","crew_marks","last_delivered",
@@ -146,7 +146,21 @@ func climate(c,rows=null):
 	if g.combat and g.combat.get("watch"):data.next_tower=g.combat.watch.next_id
 	return data
 
+static func migrate_climate(clim: Dictionary) -> void:
+	if !clim.has("sim_state") and clim.has("state"):
+		clim["sim_state"] = clim["state"]
+	if !clim.has("sim_dusk") and clim.has("dusk"):
+		clim["sim_dusk"] = clim["dusk"]
+	if !clim.has("sim_erupt") and clim.has("erupt"):
+		clim["sim_erupt"] = clim["erupt"]
+	if !clim.has("sim_spring") and clim.has("spring"):
+		clim["sim_spring"] = clim["spring"]
+	if !clim.has("sim_storm"):
+		var st = clim.get("state")
+		clim["sim_storm"] = st.w if st is Vector4 else float(clim.get("storm", 0.0))
+
 func weather(c,data):
+	migrate_climate(data)
 	put(c,data,WEATHER)
 	c.rng.state=data.rng
 	# A climate update refreshes lights, materials and sun. Hide fallen
@@ -291,20 +305,39 @@ func structures(data):
 	if g.combat and g.combat.get("watch"):g.combat.watch.next_id=data.climate.next_tower
 	var moved=seat_guards(data)
 	var initial={}
-	for l in g.lodges:initial[l.p]=l.node
-	g.lodges.clear()
-	for l in data.lodges:
-		if initial.has(l.p) and l.get("original",true):
-			l.node=initial[l.p]
-			initial.erase(l.p)
-		else:
-			l.node=g.building("house",l.p,1.045,0,PI/2-(g.BASE-l.p).angle(),true)
-		if !crew and l.time>.0:l.node.scale=Vector3.ONE*lerpf(.04,1.045,smoothstep(0.,36.,36.-l.time))
-		g.lodges.append(l)
-	if !g.expedition:
-		for orphan in initial.values():orphan.visible=false
-		if g.get("twin"):g.twin.crew.rebuild(data.get("rival",{}).get("houses",[]))
-	else:settlement(g.village,data.village)
+	if data.has("mp_team_lodges") and !g.expedition and g.get("team_lodges") is Array and g.team_lodges.size()>=2:
+		for s_i in 2:
+			var side_init={}
+			for l in g.team_lodges[s_i]:side_init[l.p]=l.node
+			g.team_lodges[s_i].clear()
+			var side_crew=g.constructions[s_i] if g.constructions.size()>s_i else null
+			for l in data.mp_team_lodges[s_i]:
+				if side_init.has(l.p) and l.get("original",true):
+					l.node=side_init[l.p]
+					side_init.erase(l.p)
+				else:
+					var ang=PI*.5-(g.get_home(s_i)-l.p).angle()
+					l.node=g.building("house",l.p,1.045,s_i,ang,true)
+				if !side_crew and l.time>.0:l.node.scale=Vector3.ONE*lerpf(.04,1.045,smoothstep(0.,36.,36.-l.time))
+				g.team_lodges[s_i].append(l)
+			for orphan in side_init.values():
+				initial[orphan]=s_i
+		g.lodges=g.team_lodges[g.local_team] if g.mp_active else g.team_lodges[0]
+	else:
+		for l in g.lodges:initial[l.p]=l.node
+		g.lodges.clear()
+		for l in data.lodges:
+			if initial.has(l.p) and l.get("original",true):
+				l.node=initial[l.p]
+				initial.erase(l.p)
+			else:
+				l.node=g.building("house",l.p,1.045,0,PI/2-(g.BASE-l.p).angle(),true)
+			if !crew and l.time>.0:l.node.scale=Vector3.ONE*lerpf(.04,1.045,smoothstep(0.,36.,36.-l.time))
+			g.lodges.append(l)
+		if !g.expedition:
+			for orphan in initial.values():orphan.visible=false
+			if g.get("twin"):g.twin.crew.rebuild(data.get("rival",{}).get("houses",[]))
+		else:settlement(g.village,data.village)
 	# Old saves keep every test tower placement, even after a collapse.
 	# Preserve those receipts but only instantiate the final live model.
 	var last={}
@@ -321,6 +354,17 @@ func structures(data):
 		g.place_lab(site.p,site.id,site.angle,true)
 	if g.works:g.works.restore(data.get("lab_works",[]))
 	if g.get("outposts") and g.outposts.has_method("restore"):g.outposts.restore(data.outposts)
+	if data.has("mp_team_lodges") and !g.expedition and g.get("outposts"):
+		# Ensure no orphaned initial lodge remains alive or hidden in outposts.
+		for orphan_node in initial:
+			if is_instance_valid(orphan_node):
+				var matched=null
+				for r in g.outposts.records:
+					if r.alive and r.node==orphan_node:
+						matched=r
+						break
+				if matched:g.outposts.break_up(matched,Vector2.ZERO,true)
+				else:orphan_node.queue_free()
 	rebuild_towers(g.climate,data.climate)
 	nav(w,data.terrain)
 	# Add the wider terrain reservation to old narrow navigation records.
@@ -339,5 +383,9 @@ func structures(data):
 		if pair.size()==2 and roots.has(pair[0]):pair.append(roots[pair[0]])
 	# Legacy work sites have only a remaining duration. Use
 	# restored navigation and post identities to assign builders.
-	if crew:crew.restore()
-	if g.get("twin"):g.twin.crew.restore()
+	if data.has("mp_team_lodges") and !g.expedition:
+		for s_i in 2:
+			if g.constructions.size()>s_i and g.constructions[s_i]:g.constructions[s_i].restore()
+	else:
+		if crew:crew.restore()
+		if g.get("twin"):g.twin.crew.restore()

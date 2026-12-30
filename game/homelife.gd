@@ -47,7 +47,7 @@ func step(dt):
 		if resting.has(u.id) or !loose(u) or wanted_here(u):continue
 		seen[u.id]=since.get(u.id,g.tick_count)
 		# Somebody you still have selected waits twice as long for your word.
-		if g.tick_count-seen[u.id]>=(WAIT*2 if g.chosen.any(func(o):return o.id==u.id) else WAIT):
+		if g.tick_count-seen[u.id]>=(WAIT*2 if !g.mp_active and g.chosen.any(func(o):return o.id==u.id) else WAIT):
 			seen.erase(u.id)
 			_begin(u)
 	since=seen

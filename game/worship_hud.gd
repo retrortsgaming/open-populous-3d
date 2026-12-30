@@ -191,11 +191,12 @@ static func seal(h,id,mid,scale0):
 	var g=h.game
 	var o=g.worship
 	if !o or !o.stores.KEEP.has(id):return
-	var gifts=o.stores.gifts(id)
-	var held=o.stores.stored(id)
-	var pouring=o.stores.sides[0].pour==id
+	var me=g.local_team if g.mp_active else 0
+	var gifts=o.stores.gifts(id,me)
+	var held=o.stores.stored(id,me)
+	var pouring=o.stores.sides[me].pour==id
 	if pouring:
-		var share=clampf(o.stores.sides[0].fill/o.stores.price(id),.0,1.)
+		var share=clampf(o.stores.sides[me].fill/o.stores.price(id),.0,1.)
 		# The carved seal is a little larger, and light runs along its gold rim.
 		var reach=(Vector2(33.5,35.5) if h.skinned else Vector2(30,32))*scale0
 		var tips=[mid-Vector2(0,reach.y),mid+Vector2(reach.x,0),mid+Vector2(0,reach.y),mid-Vector2(reach.x,0),mid-Vector2(0,reach.y)]
@@ -224,11 +225,12 @@ static func seal(h,id,mid,scale0):
 static func seal_note(g,id):
 	if !g.worship or !g.worship.stores.KEEP.has(id):return ""
 	var st=g.worship.stores
-	var gifts=st.gifts(id)
-	var held=st.stored(id)
+	var me=g.local_team if g.mp_active else 0
+	var gifts=st.gifts(id,me)
+	var held=st.stored(id,me)
 	var line=""
 	if gifts:line="%d gift%s ready"%[gifts,"" if gifts==1 else "s"]
 	if held:line+=("  +  " if line!="" else "")+"%d stored"%held
-	if st.sides[0].pour==id:return (line+"   /   " if line!="" else "")+"Filling %d%%. Right-click to stop."%int(100.*st.sides[0].fill/st.price(id))
+	if st.sides[me].pour==id:return (line+"   /   " if line!="" else "")+"Filling %d%%. Right-click to stop."%int(100.*st.sides[me].fill/st.price(id))
 	if held>=st.KEEP[id]:return line+"   /   Full"
 	return (line+"   /   " if line!="" else "")+"Right-click to store a cast for %d Light."%ceili(st.price(id))

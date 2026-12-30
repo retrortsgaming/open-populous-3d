@@ -205,7 +205,7 @@ func damage(t,amount,velocity=Vector2.ZERO,cause="impact",shown=false):
 	else:
 		g.fx.burst(t.p,g.GOLD,1.43,18,.66)
 		g.mixbus.spot("collapse",t.p,.58,.394,850000+t.id)
-	if t.team==0:g.inform("Lookout lost   /   Defend the approach",2.84)
+	if t.team==(g.local_team if g.mp_active else 0):g.inform("Lookout lost   /   Defend the approach",2.84)
 	elif t.team==1 and g.distance_gain(t.p)>.09:g.inform("Enemy lookout destroyed",1.94)
 
 func near(p,side=1,extra=.0):
@@ -246,7 +246,8 @@ func pick(screen):
 func selected():
 	if !g.expedition or !focused or !g.chosen.is_empty() or (g.fleet and g.fleet.current):return null
 	var t=registry.get(focused)
-	return t if t and t.team==0 and t.hp>.0 else null
+	var me=g.local_team if g.mp_active else 0
+	return t if t and t.team==me and t.hp>.0 else null
 
 func focus(t):
 	if !g.expedition or !t or t.team or t.hp<=.0:return false
@@ -260,7 +261,8 @@ func focus(t):
 
 func select_at(screen):
 	var t=pick(screen)
-	if !t or t.team!=0:return false
+	var me=g.local_team if g.mp_active else 0
+	if !t or t.team!=me:return false
 	# On the ground, prioritize a nearby soldier under the same cursor.
 	var foot=g.position2(t.p,.195)
 	if screen.distance_to(foot)<maxf(17.,920./g.distance):
@@ -303,13 +305,14 @@ func direct(screen):
 	if g.chosen.is_empty():return false
 	var t=pick(screen)
 	if t==null:return false
+	var me=g.local_team if g.mp_active else 0
 	if t.team<0:
 		if t.gate>=0:g.send(g.gates[t.gate].p);return true
 		return false
-	if t.team==0 and g.expedition:
+	if t.team==me and g.expedition:
 		if g.get("journal_hook") and g.chosen.any(func(u):return u.role=="slinger"):g.trace_intent("man_watch",null,"",false,t.id)
 		return call_archer(t)
-	if t.team!=1:return false
+	if t.team!=1-me:return false
 	if g.get("journal_hook"):g.trace_intent("attack_watch",null,"",false,t.id)
 	return g.combat.direct("tower",t)
 

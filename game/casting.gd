@@ -4,6 +4,7 @@ extends RefCounted
 # still valid and the navigator is in range on an authoritative tick.
 var g
 var w
+var side:int=0
 var id=""
 var target=Vector2.ZERO
 var caster=0
@@ -13,17 +14,19 @@ var recoveries=0
 var expires=0
 const MAX_WALK=43.
 const HILL=.17
-func _init(game):
+func _init(game,team_side:int=0):
 	g=game
 	w=g.world
+	side=team_side
 # The range of a power for somebody who stands at p, the same for both sides.
 # High ground adds up to a sixth, shown by the actual targeting ring.
 func reach(p,name):
 	return g.A.ACTIONS[name].range*(1.+minf(HILL,maxf(.0,w.altitude(p)-1.2)*.0373))
 func distant(name,p):
-	if !p is Vector2 or name=="" or g.testing or g.leader==null or g.leader.hp<=.0:return false
+	var lead=g.get_leader(side)
+	if !p is Vector2 or name=="" or g.testing or lead==null or lead.hp<=.0:return false
 	if !g.A.ACTIONS.has(name) or g.A.ACTIONS[name].kind!="spell" or g.basin.close(p):return false
-	return g.leader.p.distance_squared_to(p)>pow(reach(g.leader.p,name),2)
+	return lead.p.distance_squared_to(p)>pow(reach(lead.p,name),2)
 func clear(halt=true):
 	if id=="":return
 	var u=g.by_id(caster)
@@ -41,13 +44,15 @@ func clear(halt=true):
 	revision=-1
 	expires=0
 func abort(message="Cast cancelled."):
-	if id=="" or !g.leader:return
+	if id=="" or !g.get_leader(side):return
 	clear()
-	if message!="":g.inform(message,1.68)
+	if message!="" and side==g.local_team:g.inform(message,1.68)
 func route_to(name,p):
 	# No terrain query per mouse move. Follow an actual path, stopping
 	# before the shore if the target is on water or an isolated island.
-	var origin=g.leader.p
+	var lead=g.get_leader(side)
+	if !lead:return null
+	var origin=lead.p
 	var span=g.A.ACTIONS[name].range
 	if origin.distance_to(p)>MAX_WALK+span:return null
 	var source=w.nearest(origin,4)
@@ -72,7 +77,7 @@ func route_to(name,p):
 func move_to_mark(name,p):
 	var dest=route_to(name,p)
 	if dest==null:return false
-	var u=g.leader
+	var u=g.get_leader(side)
 	var path=w.path(u.p,dest)
 	if path.is_empty():return false
 	g.waypoints.cancel(u)
@@ -89,20 +94,21 @@ func move_to_mark(name,p):
 	return true
 func begin(name,p):
 	if !move_to_mark(name,p):
-		g.reject("No path into casting range. Try a crossing or a boat.")
+		if side==g.local_team:g.reject("No path into casting range. Try a crossing or a boat.")
 		return
-	g.armed=""
+	if side==g.local_team:g.armed=""
 	id=name
-	caster=g.leader.id
+	caster=g.get_leader(side).id
 	target=p
 	recoveries=0
 	expires=g.tick_count+2200
-	g.mixbus.fx("click",.23)
-	g.inform(g.A.ACTIONS[name].title+"    /    Too far away. Your navigator walks there first    /    Esc to cancel",3.2)
+	if side==g.local_team:
+		g.mixbus.fx("click",.23)
+		g.inform(g.A.ACTIONS[name].title+"    /    Too far away. Your navigator walks there first    /    Esc to cancel",3.2)
 func step():
 	if id=="":return
 	var u=g.by_id(caster)
-	if !u or u!=g.leader or u.hp<=.0 or u.ship or u.transport or u.drown>.0 or u.ragdoll:
+	if !u or u!=g.get_leader(side) or u.hp<=.0 or u.ship or u.transport or u.drown>.0 or u.ragdoll:
 		clear()
 		return
 	if !u.goal.is_equal_approx(goal):
@@ -116,11 +122,11 @@ func step():
 		var action=id
 		var point=target
 		clear()
-		var reason=g.reason(point,action)
+		var reason=g.reason(point,action,side)
 		if reason!="":
-			g.reject(reason)
+			if side==g.local_team:g.reject(reason)
 			return
-		g.apply_cast(action,point)
+		g.apply_cast(action,point,side)
 		return
 	if revision!=w.revision or u.index>=u.route.size():
 		if !w.edits.is_empty():return

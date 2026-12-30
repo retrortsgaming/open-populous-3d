@@ -462,7 +462,7 @@ func chart(g):
 		var pos=(c+p*scale0).round()
 		chart_dot(pos,2+int(p==g.RED))
 		pip(pos,.91,PALE)
-		if mapped and p==g.BASE and g.home_flash>0:alarm_ring(pos)
+		if mapped and p==g.get_home(g.local_team) and g.home_flash>0:alarm_ring(pos)
 	if g.respawn<=0. and g.leader!=null:
 		var hp0=(c+g.leader.p*scale0).round()
 		# The navigator stands beside the home mark, never on top of it.
@@ -784,7 +784,8 @@ func press(s,b,shift=null,ctrl=null,alt=null):
 				elif A.ACTIONS[id].kind=="spell" and g.worship and g.worship.Rules.on("stores") and g.worship.stores.KEEP.has(id):
 					rail.contact(id,b)
 					g.trace_intent("pour",null,id)
-					g.worship.stores.toggle(id)
+					if g.mp_active and g.mp_session:g.mp_session.submit_command({"t":"pour","id":id})
+					else:g.worship.stores.toggle(id)
 				else:g.cancel_target()
 				return true
 		return s.x<RAIL_WIDTH
@@ -823,7 +824,11 @@ func press(s,b,shift=null,ctrl=null,alt=null):
 				if g.state=="menu":g.expedition=false
 				g.begin()
 			"long":g.expedition=true;g.begin()
-			"replay":g.repeat_seed=true;g.begin()
+			"multiplayer":
+				if g.mp_lobby:g.mp_lobby.open_lobby()
+			"replay":
+				if g.mp_active and g.mp_session:g.mp_session.request_rematch()
+				else:g.repeat_seed=true;g.begin()
 			"objective","tide":
 				if g.tide:g.tide.visit()
 			"crown","reach":
@@ -915,7 +920,7 @@ func settle(dt:float):
 	last_tick=g.tick_count
 	# "Land" turns quiet in the same frame as the craft takes the order.
 	var vessel=g.fleet.selected() if g.fleet else null
-	var now=hash([g.chosen.size(),g.notice,g.expiry>.0,Input.get_mouse_button_mask(),g.testing,g.stats,size,[g.village.selected,g.village.wood[0]] if g.village else 0,g.combat.watch.hovered if g.combat and g.combat.watch else 0,book.page,g.fleet.current if g.fleet else 0,[vessel.phase,vessel.passengers.size()] if vessel else ""])
+	var now=hash([g.chosen.size(),g.notice,g.expiry>.0,Input.get_mouse_button_mask(),g.testing,g.stats,size,[g.village.selected,g.village.wood[g.local_team]] if g.village else 0,g.combat.watch.hovered if g.combat and g.combat.watch else 0,book.page,g.fleet.current if g.fleet else 0,[vessel.phase,vessel.passengers.size()] if vessel else ""])
 	var over=g.cursor.x<RAIL_WIDTH or hint!="" or paper_id!="" or last_note.has_point(g.cursor)
 	if !over and g.cursor!=last_cursor:
 		for item in buttons:
@@ -1096,15 +1101,19 @@ func title():
 		label(font,"Choose the folder with PopTB.exe.",x,y+232,17,menu.FAINT,1,466)
 	var advance=70 if yes and campaign.available() else 0
 	if advance:campaign.entry_button(x,y+122)
+	var mp_h=54 if yes else 0
+	if mp_h:
+		var mp_r=Rect2(x-234,y+122+advance,468,46)
+		menu.button("multiplayer",mp_r,"Multiplayer  —  Versus (V)",false,"multiplayer")
 	for j in 4:
 		if !yes and j==0:continue
-		var r=Rect2(x-234+(j%2)*239,y+122+advance+int(j/2.)*57,229,47)
+		var r=Rect2(x-234+(j%2)*239,y+122+advance+mp_h+int(j/2.)*57,229,47)
 		if !yes:
 			r.position.y=y+38+int(j/2.)*57
 			if j==1:r.position.x=x-234;r.size.x=468
 		var id=["archive","settings","guide","exit"][j]
 		menu.button(id,r,["Saved games","Settings","Field guide","Exit game"][j],false,id)
-	var status_y=y+260+advance
+	var status_y=y+260+advance+mp_h
 	if game.get("archive") and game.archive.remaining>0:label(font,game.archive.message,x,status_y,16,SHELL,1,548)
 	elif game.expiry>0:label(font,game.notice,x,status_y,16,RED,1,548)
 	elif yes:label(font,game.store_id[0]+" installation detected",x,status_y,16,menu.FAINT,1,548)
@@ -1310,7 +1319,7 @@ func overlay():
 	if playing_mission and campaign.mission:
 		var last=campaign.mission.headline()+"     •     "+campaign.mission.progress()
 		label(font,last,x,top+269,18,JADE,1,540)
-	else:label(font,"Gates held     %d of %d           Hearth     %d%%"%[g.ranked,g.gates.size(),clampi(ceili(g.hp/4.8),0,100)],x,top+269,18,JADE,1,540)
+	else:label(font,"Gates held     %d of %d           Hearth     %d%%"%[g.ranked,g.gates.size(),clampi(ceili(g.get_hp(g.local_team)/4.8),0,100)],x,top+269,18,JADE,1,540)
 	menu.button("replay",Rect2(x-268,top+300,536,47),"Retry mission" if playing_mission else "Play this world again",true)
 	result_footer(x,card.end.y-84,playing_mission,268.)
 
@@ -1368,12 +1377,14 @@ func tide_status(g):
 	if !tide:return
 	var gate=g.gates[tide.mark]
 	var title0=gate.name
-	var hint0=tide.need(0)
+	var me=g.local_team
+	var foe=1-me
+	var hint0=tide.need(me)
 	# Slack Water decides the match on its own. The gate can wait.
 	if skinned and g.worship and g.worship.slack.on:hint0="Last side standing"
 	var ratio0=tide.held[0]/maxf(1.,tide.HOLD)
 	var ratio1=tide.held[1]/maxf(1.,tide.HOLD)
-	var tone=RED if ratio1>0. or tide.force[1]>0 else (JADE if ratio0>.0 else SHELL)
+	var tone=RED if tide.held[foe]>0. or tide.force[foe]>0 else (JADE if tide.held[me]>.0 else SHELL)
 	var w=444.
 	var r=goal_area(w)
 	var x=r.position.x
@@ -1555,8 +1566,17 @@ func scene_marks():
 		var pos=g.cam.unproject_position(hearth).round()-Vector2(0,30)
 		if pos.y>=.0 and chip_y(pos,35.,8.)<=pos.y:
 			pip(pos,2,HONEY)
-			if marks.on:marks.building(Rect2(pos.x-31,pos.y+13,64,5),g.hp/480.,0,g.home_flash>0 and sin(Time.get_ticks_msec()*.02)>.4)
-			else:meter(pos.x-34,pos.y+13,68,6,g.hp/480.,RED if g.hp<180 or g.home_flash>0 else COOL)
+			if marks.on:marks.building(Rect2(pos.x-31,pos.y+13,64,5),g.hp/480.,0,g.local_team==0 and g.home_flash>0 and sin(Time.get_ticks_msec()*.02)>.4)
+			else:meter(pos.x-34,pos.y+13,68,6,g.hp/480.,RED if g.hp<180 or (g.local_team==0 and g.home_flash>0) else COOL)
+	if g.mp_active and !g.expedition and g.visible_at(g.RED):
+		var red_top=g.world.spot(g.RED,3.05)
+		if g.cam.is_position_in_frustum(red_top):
+			var rpos=g.cam.unproject_position(red_top).round()-Vector2(0,30)
+			if rpos.y>=.0 and chip_y(rpos,35.,8.)<=rpos.y:
+				var rhp=g.get_hp(1)
+				pip(rpos,2,HONEY)
+				if marks.on:marks.building(Rect2(rpos.x-31,rpos.y+13,64,5),rhp/480.,1,g.local_team==1 and g.home_flash>0 and sin(Time.get_ticks_msec()*.02)>.4)
+				else:meter(rpos.x-34,rpos.y+13,68,6,rhp/480.,RED if rhp<180 or (g.local_team==1 and g.home_flash>0) else Color("ff9e7d"))
 	structure_chips(g)
 	Worship.plates(self)
 	if orders.producing() and g.armed=="":g.rally.draw(self)
@@ -1837,7 +1857,7 @@ func barrier(item,why):
 	if why.begins_with("You need") and why.ends_with("light."):
 		return "You need %d more light."%maxi(1,ceili(g.light_cost(A.ACTIONS.find_key(item))-g.mana))
 	if why.begins_with("You need") and why.ends_with("timber.") and g.village:
-		return "You need %d more timber."%maxi(1,item.wood-g.village.wood[0])
+		return "You need %d more timber."%maxi(1,item.wood-g.village.wood[g.local_team])
 	return why
 # The key belongs on its own baseline against the far edge. The left
 # shoulder joins the actual action, even for the bottom row in a full list.
@@ -1971,7 +1991,7 @@ func tooltip(id):
 		if item.kind=="train":
 			extra.append_array(wrap_words(bold,queue_help(id,why==""),14,limit))
 		if g.tide and !campaign.mission and item.get("wood",0)>0 and why=="":
-			var left=g.village.wood[0]-item.wood
+			var left=g.village.wood[g.local_team]-item.wood
 			if left<=g.tide.PRICE:
 				var gate=g.gates[g.tide.mark].name
 				extra.append_array(wrap_words(bold,"%d timber left. %s needs %d."%[left,gate,g.tide.PRICE],14,limit))

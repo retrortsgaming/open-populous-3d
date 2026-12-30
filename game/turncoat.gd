@@ -68,14 +68,14 @@ func count(side):
 		if u and u.hp>.0 and u.team==side:n+=1
 	return n
 
-func queued():
+func queued(side=0):
 	var n=0
-	for job in g.training:
+	for job in g.get_training(side):
 		if job.role==ROLE:n+=1
 	return n
 
-func why():
-	if count(0)+queued()>=LIMIT:return "Three spies at most. One more would be a crowd."
+func why(side=0):
+	if count(side)+queued(side)>=LIMIT:return "Three spies at most. One more would be a crowd."
 	return ""
 
 func disguised(u):
@@ -103,7 +103,7 @@ func advice(crew):
 	return "Your spy changes coat after two quiet seconds with nobody hostile close by."
 
 func passes_for_ours(u):
-	return u.team==1 and u.get("coat",false)
+	return u.team==(1-g.local_team if g.mp_active else 1) and u.get("coat",false)
 
 func unknown_at(p):
 	for id in agents:
@@ -173,11 +173,12 @@ func rerouted(u,p):
 	drop(u)
 
 func aim(screen,p):
+	var foe=1-g.local_team if g.mp_active else 1
 	var t=g.combat.watch.pick(screen)
-	if t and t.team==1:return ["tower",t]
+	if t and t.team==foe:return ["tower",t]
 	if !g.village:return []
 	var s=g.hud.pick_site(screen,p)
-	if s and s.team==1:
+	if s and s.team==foe:
 		if s.kind=="lookout":
 			for post in g.climate.towers:
 				if post.get("site",0)==s.id:return ["tower",post]
@@ -186,7 +187,8 @@ func aim(screen,p):
 	return []
 
 func band():
-	return g.chosen.filter(func(u):return fit(u) and !u.team)
+	var me=g.local_team if g.mp_active else 0
+	return g.chosen.filter(func(u):return fit(u) and u.team==me)
 
 # Right-click. Spies peel off to do their work while the rest of a mixed
 # group carries on with the ordinary order. True only if nobody is left.
@@ -523,7 +525,7 @@ func step():
 			continue
 		if look:watch(u)
 		if !u.act.is_empty():labour(u)
-		if u.team==1 and (g.tick_count+id*7)%40==0 and rival_allowed():
+		if !g.mp_active and u.team==1 and (g.tick_count+id*7)%40==0 and rival_allowed():
 			if !u.coat and u.errand.get("phase","")=="go" and u.act.is_empty():flee(u)
 			plot(u)
 	if look:eyes=[[],[]]

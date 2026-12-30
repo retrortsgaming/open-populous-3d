@@ -31,7 +31,11 @@ func fell(u):
 				near=true
 				break
 		if near:
-			if !side:
+			if g.mp_active:
+				took=g.get_mana(side)*SHARE
+				g.set_mana(side,g.get_mana(side)-took)
+				g.set_mana(1-side,minf(150.,g.get_mana(1-side)+took))
+			elif !side:
 				took=g.mana*SHARE
 				g.mana-=took
 				g.tide.rival.s.light=minf(150.,g.tide.rival.s.light+took)
@@ -42,7 +46,7 @@ func fell(u):
 	rows[side]={"p":u.p,"at":g.tick_count,"took":took,"back":-1,"home":door(side)}
 	g.climate.flash=maxf(g.climate.flash,.3)
 	g.shake.hit("quake",u.p,.4)
-	if side:
+	if side!=(g.local_team if g.mp_active else 0):
 		g.inform("The rival Navigator has fallen."+("   /   You take %d of her Light"%roundi(took) if took>=1. else ""),4.5)
 	elif took>=1.:
 		g.inform("Your Navigator is on her way back. The rivals took %d of your Light."%roundi(took),5.)

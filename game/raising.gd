@@ -91,7 +91,7 @@ func hurt(c,amount):
 
 func can_cancel()->bool:
 	var c=fleet.selected()
-	return c!=null and !c.team and c.has("raise") and g.state=="play" and g.armed==""
+	return c!=null and c.team==(g.local_team if g.mp_active else 0) and c.has("raise") and g.state=="play" and g.armed==""
 
 func cancel()->bool:
 	if !can_cancel():return false
@@ -115,16 +115,18 @@ func give_up(c,broken):
 	if broken and g.visible_at(c.p):
 		for i in 6:g.contact(c.p+Vector2.from_angle(i*1.05)*(.25+.15*(i%3)),"timber",Vector2.from_angle(i*1.05),.9,.35)
 	g.mixbus.spot("hit" if broken else "carry",c.p,.6,.3,c.id)
-	if c.team:return
-	var before=g.mana
-	g.village.wood[0]+=back.x
-	g.mana=minf(150.,g.mana+back.y)
-	g.village.update_pile(0)
-	var name0="Balloon" if c.air else "Skiff"
-	var text=name0+(" lost before it was ready" if broken else " cancelled")
-	if back!=Vector2i.ZERO:text+="   /   %d timber and %s light salvaged"%[back.x,g.village.refund_label(g.mana-before)]
-	if broken:g.reject(text)
-	else:g.inform(text)
+	if !g.mp_active and c.team:return
+	var side:int=c.team
+	var before:float=g.get_mana(side)
+	g.village.wood[side]+=back.x
+	g.set_mana(side,minf(150.,before+back.y))
+	g.village.update_pile(side)
+	if side==(g.local_team if g.mp_active else 0):
+		var name0="Balloon" if c.air else "Skiff"
+		var text=name0+(" lost before it was ready" if broken else " cancelled")
+		if back!=Vector2i.ZERO:text+="   /   %d timber and %s light salvaged"%[back.x,g.village.refund_label(g.get_mana(side)-before)]
+		if broken:g.reject(text)
+		else:g.inform(text)
 
 # The strip under the map while such a craft is selected, like that of a building.
 func strip(h,x,top,c):
@@ -570,7 +572,7 @@ func helpers(c,V):
 	for u in g.units:
 		if u.team!=c.team or u.role!="hand" or u.p.distance_squared_to(c.p)>46.:continue
 		if !g.village.accepts_work(u) or u.task!="" or u.order or u.cargo or u.index<u.route.size() or u.garrison or u.stun>.0:continue
-		if !u.get("after_delivery",{}).is_empty() or !u.auto_work or u in g.chosen:continue
+		if !u.get("after_delivery",{}).is_empty() or !u.auto_work or (!g.mp_active and u in g.chosen):continue
 		near.append(u)
 	near.sort_custom(func(a,b):return a.p.distance_squared_to(c.p)<b.p.distance_squared_to(c.p))
 	var free=[0,1,2,3]

@@ -107,6 +107,7 @@ func line(a,b):
 func room(side):
 	# A change of allegiance uses no training slot. Respect the hard cap
 	# and leave space reserved for recruits and a returning Navigator.
+	if g.mp_active:return g.get_unit_count(side)+g.get_training(side).size()+int(g.get_respawn(side)>.0)<96
 	if !side:return g.player_count+g.training.size()+int(g.respawn>.0)<96
 	var count=0
 	if g.tide and g.tide.rival:
@@ -209,7 +210,12 @@ func welcome(a,b):
 	b.reveal=1.35
 	# Auxiliary companies draw their rations at home, so losing one
 	# of them must never deduct a bed from the player's village.
-	if !b.get("mustered",false):g.player_count+=1 if !side else -1
+	if !b.get("mustered",false):
+		if g.mp_active:
+			g.team_count[side]+=1
+			g.team_count[1-side]=maxi(0,g.team_count[1-side]-1)
+			g.player_count=g.team_count[g.local_team]
+		else:g.player_count+=1 if !side else -1
 	b.erase("mustered")
 	b.erase("front")
 	# The C++ army keeps the addresses of a unit's fields: read them again.

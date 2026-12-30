@@ -17,6 +17,7 @@ var v
 var watch
 var arrows
 var hearth
+var hearth_red
 var swings=0
 var connects=0
 var misses=0
@@ -54,6 +55,7 @@ func _init(game):
 	arrows=preload("res://trajectory.gd").new(game)
 	watch=preload("res://tower.gd").new(game,arrows)
 	hearth={"id":1,"team":0,"p":g.BASE,"r":.75,"kind":"hearth"}
+	hearth_red={"id":2,"team":1,"p":g.RED,"r":.75,"kind":"hearth"}
 
 
 const Reaction=preload("res://unit_impact.gd")
@@ -443,7 +445,7 @@ func resolve(kind,id):
 		"craft":
 			if !g.fleet:return null
 			return g.fleet.get_craft(id)
-		"hearth":return hearth if g.hp>.0 else null
+		"hearth":return hearth_red if id==2 and g.get_hp(1)>.0 else (hearth if id==1 and g.hp>.0 else null)
 		"basin":
 			if id>g.basin.troops.size():return null
 			return g.basin.troops[id-1]
@@ -515,31 +517,34 @@ func defend_or_ordered(u,wolf):
 	if u.pin_type=="wolf" and u.pin==wolf.id:return true
 	return g.wildlife.hostile(wolf,u)
 
-func direct(kind,foe):
+func direct(kind,foe,unit_group=null,side=-1):
+	var team_side=side if side>=0 else g.local_team
+	var src=unit_group if unit_group!=null else g.chosen
 	if kind=="site" and protected_hearth(foe):
 		g.mission.deflect()
 		return true
 	var count=0
 	var helpers=[]
-	for u in g.chosen:
-		if u.ship or (kind=="wolf" and u.role=="hand"):continue
+	for u in src:
+		if u.team!=team_side or u.ship or (kind=="wolf" and u.role=="hand"):continue
 		if g.fleet:g.fleet.release(u)
 		if u.role=="mender":helpers.append(u)
 		elif lock(u,kind,foe.id):count+=1
 	if count==0:
 		if kind=="tower":
-			g.reject("Select fighters or archers to attack a lookout.")
+			if team_side==g.local_team:g.reject("Select fighters or archers to attack a lookout.")
 			return true
 		return false
 	for u in helpers:g.order(u,foe.p+foe.p.direction_to(u.p)*3.16)
-	g.clickmark=foe.p
-	g.marking=1.48
-	if g.mixbus.has_method("order_attack"):g.mixbus.order_attack(count)
-	else:g.mixbus.say("move")
-	g.mixbus.pick("move")
-	var message="Attacking lookout" if kind=="tower" else "Attacking"
-	if kind=="wolf":message="Attacking wolf"
-	g.inform(message+"   /   "+str(count),1.8)
+	if team_side==g.local_team:
+		g.clickmark=foe.p
+		g.marking=1.48
+		if g.mixbus.has_method("order_attack"):g.mixbus.order_attack(count)
+		else:g.mixbus.say("move")
+		g.mixbus.pick("move")
+		var message="Attacking lookout" if kind=="tower" else "Attacking"
+		if kind=="wolf":message="Attacking wolf"
+		g.inform(message+"   /   "+str(count),1.8)
 	return true
 
 func pick(u):
@@ -585,7 +590,12 @@ func pick_other(u):
 		u.foe=lookout.id
 		return
 	if !g.expedition:
-		if u.raid and u.team and u.p.distance_squared_to(g.BASE)<19.36:
+		if g.mp_active:
+			var enemy_home=g.get_home(1-u.team)
+			if u.p.distance_squared_to(enemy_home)<19.36:
+				u.foe_type="hearth"
+				u.foe=2 if u.team==0 else 1
+		elif u.raid and u.team and u.p.distance_squared_to(g.BASE)<19.36:
 			u.foe_type="hearth"
 			u.foe=1
 		return
@@ -794,7 +804,7 @@ func monitor_start(u,mark):
 	if u.role!="mender":g.mixbus.battle(u,u.p)
 	var mode=u.attack_style
 	u.cd=DELAY[u.role] if g.expedition else (1.28 if u.hero else 1.62)
-	u.time=HITS[u.role] if g.expedition else (23. if u.hero else (10. if u.team==1 else 12.))
+	u.time=HITS[u.role] if g.expedition else (23. if u.hero else (12. if (g.mp_active or u.team==0) else 10.))
 	u.action_type=u.foe_type if u.foe_type!="" else "unit"
 	u.target=mark.id
 	u.attack_anim="renew" if mode=="mender" else "cast"
@@ -937,22 +947,25 @@ func impact(kind,id,amount,velocity=Vector2.ZERO,cause="impact",tip=Vector3.ZERO
 		"tower":watch.damage(o,amount*.862,velocity,cause,shown)
 		"craft":g.fleet.damage(o,amount)
 		"hearth":
-			if g.home_guard:g.home_guard.alarm(g.BASE)
-			g.hp=maxf(0,g.hp-amount)
-			g.home_flash=.45
-			if g.hp>.0 and is_instance_valid(g.home_node):
-				g.bodies.jolt(g.home_node,g.BASE,amount,velocity,cause)
-			elif g.hp<=.0 and !g.testing and !g.expedition:
-				var home=g.outposts.post(g.BASE,0)
+			var h_side:int=o.team
+			var h_pos:Vector2=o.p
+			if (h_side==0 or g.mp_active) and g.home_guard:g.home_guard.alarm(h_pos,h_side)
+			var next_hp:float=maxf(0.,g.get_hp(h_side)-amount)
+			g.set_hp(h_side,next_hp)
+			if h_side==(g.local_team if g.mp_active else 0):g.home_flash=.45
+			if next_hp>.0 and h_side==0 and is_instance_valid(g.home_node):
+				g.bodies.jolt(g.home_node,h_pos,amount,velocity,cause)
+			elif next_hp<=.0 and !g.testing and !g.expedition:
+				var home=g.outposts.post(h_pos,h_side)
 				if home:g.outposts.break_up(home,velocity,false,cause)
-			if g.elapsed-g.hit_time>12:
+			if h_side==(g.local_team if g.mp_active else 0) and g.elapsed-g.hit_time>12:
 				g.hit_time=g.elapsed
 				g.mixbus.say("danger",true)
 				g.inform("The hearth is under attack!   /   Space to return",4.)
 			var axis=velocity.normalized()
-			var edge=axis*(.823/maxf(.25,tower_reach(g.BASE-axis,g.BASE)))
-			if !g.contact(g.BASE-edge,cause,velocity,1.51,.425 if cause=="punch" else .973):g.fx.burst(g.BASE,g.FIRE,1.)
-			if cause!="punch":g.mixbus.spot("hit",g.BASE,.45,.18,510000)
+			var edge=axis*(.823/maxf(.25,tower_reach(h_pos-axis,h_pos)))
+			if !g.contact(h_pos-edge,cause,velocity,1.51,.425 if cause=="punch" else .973):g.fx.burst(h_pos,g.FIRE,1.)
+			if cause!="punch":g.mixbus.spot("hit",h_pos,.45,.18,510000+h_side)
 		_:
 			var before=o.hp
 			g.hurt(o,amount,false,velocity,cause)

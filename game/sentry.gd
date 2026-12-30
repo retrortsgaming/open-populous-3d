@@ -418,7 +418,7 @@ func dismount(t,u):
 	play(u,"idle",.94)
 	clear(t)
 	g.mixbus.spot("walk",u.p,.198,.46,u.id)
-	if !u.team and g.combat.watch.focused==t.id and g.chosen.is_empty():
+	if u.team==(g.local_team if g.mp_active else 0) and g.combat.watch.focused==t.id and g.chosen.is_empty():
 		g.combat.watch.focused=0
 		g.chosen=[u]
 		g.inform("Archer ready",1.65)

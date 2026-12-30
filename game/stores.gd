@@ -63,27 +63,29 @@ func put_back(side,id,key):
 func price(id)->float:
 	return A.ACTIONS[id].light*MARKUP
 
-func toggle(id):
-	var s=sides[0]
+func toggle(id,side=0):
+	var s=sides[side]
 	if !KEEP.has(id):return false
 	if s.pour==id:
 		s.pour=""
-		g.inform("%s   /   No longer filling"%A.ACTIONS[id].title,1.8)
-		g.mixbus.fx("click",.32)
+		if side==g.local_team:
+			g.inform("%s   /   No longer filling"%A.ACTIONS[id].title,1.8)
+			g.mixbus.fx("click",.32)
 		return true
 	if g.stage_index>=0 and g.atlas.why(id)!="" and !g.worship.vigils.knows(id):
-		g.reject(g.atlas.why(id))
+		if side==g.local_team:g.reject(g.atlas.why(id))
 		return true
-	if stored(id)>=KEEP[id]:
-		g.reject("%s is full. %d ready to cast."%[A.ACTIONS[id].title,KEEP[id]])
+	if stored(id,side)>=KEEP[id]:
+		if side==g.local_team:g.reject("%s is full. %d ready to cast."%[A.ACTIONS[id].title,KEEP[id]])
 		return true
 	if s.pour!="" and s.fill>.0:
 		# Light already poured goes back to the pool when you change seals.
-		g.mana=minf(150.,g.mana+s.fill/MARKUP)
+		g.set_mana(side,minf(150.,g.get_mana(side)+s.fill/MARKUP))
 	s.pour=id
 	s.fill=.0
-	g.mixbus.fx("click",.5)
-	g.inform("Pouring Light into %s   /   Half of your income until it is full"%A.ACTIONS[id].title,3.2)
+	if side==g.local_team:
+		g.mixbus.fx("click",.5)
+		g.inform("Pouring Light into %s   /   Half of your income until it is full"%A.ACTIONS[id].title,3.2)
 	return true
 
 # Returns the share of this tick's income that still belongs to the pool.
@@ -100,9 +102,9 @@ func pour(side,amount:float,pool:float)->float:
 	if s.fill>=full:
 		s.fill-=full
 		s.stored[s.pour]=stored(s.pour,side)+1
-		if !side:
+		if side==g.local_team:
 			g.mixbus.fx("point",.4)
-			g.inform("%s   /   %d ready to cast"%[A.ACTIONS[s.pour].title,count(s.pour)],2.4)
+			g.inform("%s   /   %d ready to cast"%[A.ACTIONS[s.pour].title,count(s.pour,side)],2.4)
 		if s.stored[s.pour]>=KEEP[s.pour]:
 			s.pour=""
 			s.fill=.0

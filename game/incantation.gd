@@ -10,13 +10,15 @@ const LIFT=8
 const FOLLOW=24
 const STEP=.025
 var g
+var side:int=0
 var pending={}
 var history={}
 var audit=false
 var records=[]
 
-func _init(game):
+func _init(game,team_side:int=0):
 	g=game
+	side=team_side
 	audit=OS.get_cmdline_user_args().has("chant_clock")
 
 func active():
@@ -67,20 +69,20 @@ func note(verb):
 
 func begin(id,p):
 	if active():
-		g.reject("Finish the current chant first.")
+		if side==g.local_team:g.reject("Finish the current chant first.")
 		return
-	var u=g.leader
+	var u=g.get_leader(side)
 	var used=history.get(id,0)
 	var voice=take_for(g.map_seed,id,used)
 	var span0=Chants.ticks(id,voice)
 	if !u or u.hp<=.0 or span0<=LIFT:
-		g.reject("Wait for your navigator to return.")
+		if side==g.local_team:g.reject("Wait for your navigator to return.")
 		return
 	var travel=0 if id=="miasma" and g.basin.close(p) else travel_ticks(id,u.p.distance_to(p))
 	var tick=g.tick_count
 	pending={"id":id,"p":p,"origin":u.p,"caster":u.id,"start":tick,"release":tick+span0,"impact":tick+span0+travel,"voice":voice,"paid":!g.testing,"launched":false}
 	history[id]=used+1
-	g.charge(id)
+	g.charge(id,side)
 	if pending.paid and g.worship and g.worship.stores.last!="":pending.stored=g.worship.stores.last
 	g.combat.stop_attack(u)
 	g.aim_ritual(u,p)
@@ -91,36 +93,39 @@ func begin(id,p):
 	g.combat.idle(u,.12)
 	# Audio has its own channel. Never wait for narration, notifications,
 	# the operating system mixer or a missing output device.
-	g.mixbus.chant_now(id,voice)
-	g.mixbus.s45.windup(g.mixbus,id,p)
+	if side==g.local_team:
+		g.mixbus.chant_now(id,voice)
+		g.mixbus.s45.windup(g.mixbus,id,p)
 	g.fx.casting.windup(g.fx,u,p,id,span0*STEP)
 	if g.fx.kit:g.fx.kit.windup(pending)
-	g.vignette.cue(pending)
+	if side==g.local_team:g.vignette.cue(pending)
 	note("start")
 
 func invalid(u):
-	return !u or u!=g.leader or u.hp<=.0 or u.ship or u.home_phase or u.garrison or u.ragdoll or u.drown>.0 or u.air>.0 or u.stun>.0 or u.debark>.0
+	return !u or u!=g.get_leader(side) or u.hp<=.0 or u.ship or u.home_phase or u.garrison or u.ragdoll or u.drown>.0 or u.air>.0 or u.stun>.0 or u.debark>.0
 
 func interrupt(message=""):
 	if !winding():return false
 	var u=g.by_id(pending.caster)
-	if !u and g.leader and g.leader.id==pending.caster:u=g.leader
+	var lead=g.get_leader(side)
+	if !u and lead and lead.id==pending.caster:u=lead
 	var id=pending.id
-	g.mixbus.hush_chant()
-	g.mixbus.s45.interrupted()
+	if side==g.local_team:
+		g.mixbus.hush_chant()
+		g.mixbus.s45.interrupted()
 	if u:
 		g.fx.casting.interrupt(u)
 		u.cast=.0
 		u.spell_left=.0
 		if u.hp>.0 and !u.ship and !u.ragdoll and u.air<=.0:g.combat.idle(u,.12)
 	if pending.has("stored"):
-		g.worship.stores.put_back(0,id,pending.stored)
+		g.worship.stores.put_back(side,id,pending.stored)
 	elif pending.paid:
-		g.mana=minf(150.,g.mana+g.A.ACTIONS[id].light)
-		g.ready_time[id]=.0
-	if message!="":g.inform(message+(" The stored cast is kept." if pending.has("stored") else (" Light returned." if pending.paid else "")),2.)
+		g.set_mana(side,minf(150.,g.get_mana(side)+g.A.ACTIONS[id].light))
+		g.get_ready_time(side)[id]=.0
+	if message!="" and side==g.local_team:g.inform(message+(" The stored cast is kept." if pending.has("stored") else (" Light returned." if pending.paid else "")),2.)
 	if g.fx.kit:g.fx.kit.cancel()
-	g.vignette.cancel(id,g.tick_count)
+	if side==g.local_team:g.vignette.cancel(id,g.tick_count)
 	note("interrupted")
 	pending={}
 	return true
@@ -141,7 +146,7 @@ func step():
 			u.anim.seek(.0,true)
 			note("lift")
 		if left>0:return
-		var why=g.spell_site(d.p,d.id)
+		var why=g.spell_site(d.p,d.id,side)
 		if why!="":
 			interrupt(why)
 			return
@@ -156,7 +161,7 @@ func step():
 	# Clear before impact because a blast can also kill its own caster.
 	note("impact")
 	pending={}
-	g.resolve_spell(d.id,d.p,d.origin)
+	g.resolve_spell(d.id,d.p,d.origin,side)
 
 func pack():
 	return pending.duplicate()

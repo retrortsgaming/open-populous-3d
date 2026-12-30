@@ -149,10 +149,11 @@ func capture():
 	var crew=actors(g.units)
 	if aside>=0:WorkerThreadPool.wait_for_task_completion(aside)
 	if !rows.has("woods"):rows=map_rows(g.world,g.climate)
+	var base_lodges:Array=g.team_lodges[0] if g.get("team_lodges") else g.lodges
 	var data={"seed":g.map_seed,"long":g.expedition,"main":keys(g,MAIN),
 		"rng":g.unit_rng.state if g.get("unit_rng") else 0,"tick":g.get("tick_count"),"terrain":image_bytes(g.world,rows),"climate":climate(g.climate,rows),
 		"units":crew,"chosen":id_list(g.chosen),"groups":{},"flights":records(g.flights),
-		"gates":records(g.gates),"lab":records(g.lab_sites),"lodges":records(g.lodges),
+		"gates":records(g.gates),"lab":records(g.lab_sites),"lodges":records(base_lodges),
 		"oracle":keys(g.basin,ORACLE),"troops":actors(g.basin.troops,true),
 		"oracle_rng":g.basin.rng.state,
 		"rites":g.rites.snapshot(),"bodies":{},"outposts":{},"campaign":{}}
@@ -161,9 +162,16 @@ func capture():
 	var originals={}
 	for d in g.dwellings:
 		if is_instance_valid(d.node):originals[d.node]=true
-	for i in g.lodges.size():
-		var node=g.lodges[i].node
+	for i in base_lodges.size():
+		var node=base_lodges[i].node
 		data.lodges[i].original=g.expedition or (is_instance_valid(node) and originals.has(node))
+	if g.mp_active and !g.expedition and g.get("team_lodges") is Array and g.team_lodges.size()>=2:
+		var mp_lodges=[records(g.team_lodges[0]),records(g.team_lodges[1])]
+		for s_i in 2:
+			for i in g.team_lodges[s_i].size():
+				var lnode=g.team_lodges[s_i][i].node
+				mp_lodges[s_i][i].original=is_instance_valid(lnode) and originals.has(lnode)
+		data["mp_team_lodges"]=mp_lodges
 	for key in g.groups:data.groups[key]=id_list(g.groups[key])
 	Chapter.capture(g,data)
 	if g.get("lesson"):data.guidance=g.lesson.snapshot().duplicate(true)
@@ -545,6 +553,8 @@ static func schema(data,reading):
 	if typeof(data.main.get("next_unit_id"))!=TYPE_INT or data.main.next_unit_id<1:return false
 	for wolf in pack.get("wolves",[]):
 		if wolf.target>=data.main.next_unit_id:return false
+	if data.climate is Dictionary:
+		migrate_climate(data.climate)
 	if !data.main.has_all(MAIN) or !data.climate.has_all(WEATHER) or !data.oracle.has_all(ORACLE):return false
 	if !data.climate.has_all(["towers","rng","woods","next_tower"]):return false
 	if !(data.main.ready_time is Dictionary) or !data.main.ready_time.has_all(Catalogue.BASE44):return false

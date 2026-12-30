@@ -93,9 +93,10 @@ func resource(y,id,name0,value,show,tone,frac):
 	text(h.carved,show,209,y,17,col,2)
 	bar(id,22,y+7,187,5,frac,tone)
 func counters():
-	var hp=clampi(ceili(g.hp/4.8),0,100)
-	var low=C.EMBER if g.home_flash>0 else health_tone(g.hp/480.)
-	resource(238,"hearth","Hearth",hp,str(hp)+"%",low,g.hp/480.)
+	var my_hp=g.get_hp(g.local_team)
+	var hp=clampi(ceili(my_hp/4.8),0,100)
+	var low=C.EMBER if g.home_flash>0 else health_tone(my_hp/480.)
+	resource(238,"hearth","Hearth",hp,str(hp)+"%",low,my_hp/480.)
 	resource(274,"light","Light",g.mana,"Max" if g.testing else str(int(g.mana)),C.LIGHTBLUE,g.mana/150.)
 	var box=h.population_box(g)
 	var limit=96 if g.testing else g.limit
@@ -111,7 +112,7 @@ func counters():
 		h.rect(133,300,1,20,Color(C.HONEY,.16))
 		h.buttons.append(["builders",CREW_CHIP])
 		wash("builders",CREW_CHIP.grow(-1))
-		var wood=g.village.wood[0]
+		var wood=g.village.wood[g.local_team]
 		mark("timber",Vector2(152 if wood>=100 else 156,310),24)
 		text(h.carved,wood,209,316,17,change("timber",wood,1.,C.BONE),2,42)
 	else:text(h.carved,"People",48,316,17,C.QUIET)
@@ -251,7 +252,7 @@ func town_card(id,item,r,active,locked,usable,timer,ready,hot,down,pane,fail):
 		text(h.carved,price,cx-16,y,14,light_ink,1)
 		# Eight cards: a smaller log leaves room for the tail of a g above it.
 		mark("timber",Vector2(cx+12,y-(4. if dense else 4.5)),15. if dense else 17.)
-		text(h.carved,item.wood,cx+31,y,14,C.TROUBLE if !g.testing and g.village.wood[0]<item.wood else C.BONE,1)
+		text(h.carved,item.wood,cx+31,y,14,C.TROUBLE if !g.testing and g.village.wood[g.local_team]<item.wood else C.BONE,1)
 	elif item.light:
 		mark("light",Vector2(cx-12,y-4.5),17)
 		text(h.carved,price,cx+8,y,14,light_ink,1)

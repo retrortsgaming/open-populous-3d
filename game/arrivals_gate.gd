@@ -256,7 +256,7 @@ func _farthest(origin,aim):
 		for i in 12:
 			var q=w.nearest(aim+Vector2.from_angle(TAU*i/12.)*r,2)
 			if q==null or !inside(q) or w.path(q,aim).is_empty():continue
-			var value=g.cam.global_position.distance_to(w.spot(q))
+			var value=origin.distance_to(q) if g.get("mp_active") else g.cam.global_position.distance_to(w.spot(q))
 			if value>merit:
 				merit=value
 				best=q
@@ -721,7 +721,12 @@ func _strike(u):
 	g.combat.unpin(u)
 	g.chosen.erase(u)
 	for party in g.groups.values():party.erase(u)
-	if u.get("home_team",u.team)==0 and !u.get("mustered",false) and u.role!="echo":g.player_count-=1
+	var hs=u.get("home_team",u.team)
+	if hs in [0,1] and !u.get("mustered",false) and u.role!="echo":
+		if g.mp_active:
+			g.team_count[hs]=maxi(0,g.team_count[hs]-1)
+			g.player_count=g.team_count[g.local_team]
+		elif hs==0:g.player_count-=1
 	if g.mission:
 		for key in ["caravan","small"]:
 			if g.mission.state.has(key):g.mission.state[key].erase(u.id)

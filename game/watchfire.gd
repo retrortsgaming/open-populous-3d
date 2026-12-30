@@ -30,7 +30,8 @@ func _init(game):
 	w=g.world
 
 func available(u):
-	return !u.team and u.role!="echo" and !u.transport and !u.get("egress") and g.combat.usable(u) and u.stun<=.0 and !(u.hero and g.incantation and g.incantation.active())
+	var inc=g.get_incantation(u.team) if g.has_method("get_incantation") else g.incantation
+	return (g.mp_active or !u.team) and u.role!="echo" and !u.transport and !u.get("egress") and g.combat.usable(u) and u.stun<=.0 and !(u.hero and inc and inc.active())
 
 func anchor(p):
 	for at in circles:

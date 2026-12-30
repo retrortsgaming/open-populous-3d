@@ -77,7 +77,7 @@ func visit():
 	g.inform(site.name+"   /   Two defenders for the last 26s. Each point costs 12 timber.",4.)
 
 func step(dt):
-	rival.step(dt)
+	if !g.mp_active:rival.step(dt)
 	# In test mode the match loop settles nothing. The tides still turn.
 	if g.testing:resolve(dt)
 
@@ -87,7 +87,8 @@ func victory(side,p,cause):
 	ended=cause
 	if g.hp<=.0:g.village.fall_hearth(0)
 	if g.village.red_health<=.0:g.village.fall_hearth(1)
-	g.finish(side==0)
+	g.mp_winner=side
+	g.finish(side==g.local_team)
 
 func grounded(u):
 	# Nobody can say whose ground it is while the coat is on.
@@ -107,7 +108,7 @@ func occupy(dt):
 		if eligible and !extra:
 			bank_ticks[side]+=roundi(dt*TICKS)
 			bank[side]=bank_ticks[side]/float(TICKS)
-	g.hold=held[0]
+	g.hold=held[g.local_team if g.mp_active else 0]
 
 func resolve(dt):
 	if g.state!="play" or (g.testing and g.mission):return
@@ -116,25 +117,27 @@ func resolve(dt):
 		g.inform("The rival hearth has fallen. No more people will come from it.",5.)
 	# Nobody wins or loses a test, but the tides and the rival go on.
 	if g.hp<=0. and !g.testing:
-		victory(1,g.BASE,"Your hearth fell.")
+		victory(1,g.BASE,"Blue hearth fell." if g.mp_active else "Your hearth fell.")
 		return
 	if g.village.red_health<=0. and !g.testing:
-		victory(0,g.RED,"The rival hearth fell.")
+		victory(0,g.RED,"Red hearth fell." if g.mp_active else "The rival hearth fell.")
 		return
 	var site=g.gates[mark]
 	occupy(dt)
 	until=maxf(.0,until-dt)
+	var me=g.local_team
+	var foe=1-me
 	if until<56. and !dawn_warned:
 		dawn_warned=true
 		g.mixbus.fx("tide",.57,2.)
 		g.inform("The tide is rising   /   Y to visit "+site.name+". Hold with two and save 12 timber.",4.)
 	elif until<15. and !close_notice:
 		close_notice=true
-		if held[0]+until>=HOLD-.0001:
+		if held[me]+until>=HOLD-.0001:
 			g.inform("Keep "+site.name+" clear. Save 12 timber for the tide.",3.1)
-		elif held[1]+until>=HOLD-.0001:
+		elif held[foe]+until>=HOLD-.0001:
 			g.inform("Contest "+site.name+" now to deny the rival a point.",3.1)
-	elif !own_message and held[0]>=HOLD:
+	elif !own_message and held[me]>=HOLD:
 		own_message=true
 		g.mixbus.notice("secured",site.p)
 		g.inform(site.name+" secured. Keep two there and save 12 timber.",3.)
@@ -188,4 +191,4 @@ func turn(site):
 	var next=g.gates[mark]
 	if last_point<0:g.mixbus.spot("tide",next.p,.63,.61)
 	g.inform(text0+"   /   Next   "+next.name+"    Y to visit",5.)
-	rival.retarget()
+	if !g.mp_active:rival.retarget()

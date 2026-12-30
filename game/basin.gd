@@ -291,12 +291,17 @@ func knock(u,team,velocity=Vector2.ZERO,cause="arrow"):
 func resolve():
 	var victor=score.find(score.max())
 	if score.count(score.max())==1:
-		if victor==0:
-			g.mana=minf(150.,g.mana+55.)
-			g.hp=minf(480.,g.hp+48.)
-		report=names[victor]+" wins the round"+("   /   +55 light, +48 hearth" if victor==0 else "")
+		if g.mp_active and victor in [0,1]:
+			g.set_mana(victor,minf(150.,g.get_mana(victor)+55.))
+			g.set_hp(victor,minf(480.,g.get_hp(victor)+48.))
+			report=names[victor]+" wins the round   /   +55 light, +48 hearth"
+		else:
+			if victor==0:
+				g.mana=minf(150.,g.mana+55.)
+				g.hp=minf(480.,g.hp+48.)
+			report=names[victor]+" wins the round"+("   /   +55 light, +48 hearth" if victor==0 else "")
 	else:report="Stalemate at the oracle"
-	if active or victor==0:g.inform(report,4.)
+	if active or victor==(g.local_team if g.mp_active else 0):g.inform(report,4.)
 	score=[0,0,0,0]
 	next=age+48.
 func contact(f):

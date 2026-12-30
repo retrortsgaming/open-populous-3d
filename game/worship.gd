@@ -63,12 +63,12 @@ func render(dt):
 
 # --- hooks for main.gd ------------------------------------------------------
 
-func held(id)->bool:
-	return Rules.on("stores") and stores.ready(id)
+func held(id,side=0)->bool:
+	return Rules.on("stores") and stores.ready(id,side)
 
 # Why a power cannot be used right now, beyond Light and its timer.
-func why(id)->String:
-	if id=="slack":return slack.why() if Rules.on("slack") else "Slack Water is switched off."
+func why(id,side=0)->String:
+	if id=="slack":return slack.why(side) if Rules.on("slack") else "Slack Water is switched off."
 	if slack.on and A.ACTIONS[id].kind=="spell" and id not in Slack.ALLOWED:return "Only Surge, Bloom and Ward work in slack water."
 	return ""
 

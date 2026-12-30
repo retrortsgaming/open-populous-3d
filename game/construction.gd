@@ -29,16 +29,17 @@ var old_lodges=-1
 var advice=""
 var side=0 # twin_crew.gd builds for the other hearth with the same people
 
-func _init(game):
+func _init(game,team_side:int=0):
 	g=game
 	w=g.world
 	gear=g.craft
+	side=team_side
 
 func hearth()->Vector2:
-	return g.BASE
+	return g.RED if side else g.BASE
 
 func rows()->Array:
-	return g.lodges
+	return g.team_lodges[side] if g.get("team_lodges") else g.lodges
 
 func door_open()->bool:
 	return true
@@ -207,16 +208,17 @@ func plan(p):
 	return result
 
 func preview(p):
-	for l in g.lodges:
+	var list=rows()
+	for l in list:
 		if !l.has("crew"):continue
 		for h in l.crew.hands:
 			if h.state!="gone" and (h.p.distance_squared_to(p)<1.51 or h.foot.distance_squared_to(p)<1.51):
 				return "Leave room around the carpenters."
-	if p!=previous or version!=w.revision or old_sites!=w.occupied.size() or old_lodges!=g.lodges.size():
+	if p!=previous or version!=w.revision or old_sites!=w.occupied.size() or old_lodges!=list.size():
 		previous=p
 		version=w.revision
 		old_sites=w.occupied.size()
-		old_lodges=g.lodges.size()
+		old_lodges=list.size()
 		advice="Choose a site the carpenters can reach on foot." if plan(p).is_empty() else ""
 	return advice
 
@@ -387,14 +389,15 @@ func place(p,duration,instant):
 	if plans.is_empty() and !instant:
 		g.reject("Choose a site the carpenters can reach on foot.")
 		return false
-	var node=g.building("house",p,1.045,0,angle(p))
+	var node=g.building("house",p,1.045,side,angle(p))
 	var l={"p":p,"node":node,"time":float(duration)}
-	g.lodges.append(l)
+	rows().append(l)
 	w.revision+=1
 	begin(l,plans,instant)
 	previous=Vector2.INF
-	g.mixbus.fx("click",.33)
-	g.inform("Lodge   /   Quick build, with carpenters or without" if instant else "Carpenters on the way.   /   36 seconds of work.")
+	if !g.mp_active or side==g.local_team:
+		g.mixbus.fx("click",.33)
+		g.inform("Lodge   /   Quick build, with carpenters or without" if instant else "Carpenters on the way.   /   36 seconds of work.")
 	return true
 
 func enter(h,mode):
@@ -506,9 +509,11 @@ func construct(l,dt):
 	complete(l)
 
 func complete(_l):
-	g.limit+=BED
-	g.mixbus.say("camp")
-	g.inform("Lodge complete   /   Four new beds")
+	if g.mp_active:g.team_limit[side]+=BED
+	else:g.limit+=BED
+	if side==(g.local_team if g.mp_active else 0):
+		g.mixbus.say("camp")
+		g.inform("Lodge complete   /   Four new beds")
 	previous=Vector2.INF
 
 func retry(l,v):
@@ -534,10 +539,12 @@ func retry(l,v):
 	return false
 
 func give_up(l):
-	var refund=mini(floori(150.-g.mana),floori(g.A.ACTIONS.lodge.light*l.time/BUILD_TIME))
-	g.mana+=maxi(0,refund)
+	var cur_mana:float=g.get_mana(side)
+	var refund=mini(floori(150.-cur_mana),floori(g.A.ACTIONS.lodge.light*l.time/BUILD_TIME))
+	g.set_mana(side,cur_mana+maxi(0,refund))
 	g.outposts.break_up(g.outposts.post(l.p,side),Vector2.ZERO,false,"withdrawn")
-	g.inform("No dry route. Lodge cancelled.   /   %d Light returned."%maxi(0,refund),4.3)
+	if side==(g.local_team if g.mp_active else 0):
+		g.inform("No dry route. Lodge cancelled.   /   %d Light returned."%maxi(0,refund),4.3)
 
 func advance(l,dt):
 	var c=l.crew

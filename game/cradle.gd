@@ -25,14 +25,16 @@ func _init(game,owner_ref):
 func lodges():
 	return g.village.sites.filter(func(s):return s.kind=="lodge" and s.state=="ready" and g.village.health(s)>.0) if g.village else []
 
-func near(p):
+func near(p,side=-1):
 	if p==null:return null
+	var me:int=side if side>=0 else (g.local_team if g.mp_active else 0)
 	for s in lodges():
-		if !s.team and s.p.distance_to(p)<s.r+.7:return s
+		if s.team==me and s.p.distance_to(p)<s.r+.7:return s
 	return null
 
 func command(site,group):
-	var people=group.filter(func(u):return !u.team and !u.ship and u.role!="echo" and !u.garrison and u.hp>.0 and !u.get("mustered",false))
+	var side:int=site.team
+	var people=group.filter(func(u):return u.team==side and !u.ship and u.role!="echo" and !u.garrison and u.hp>.0 and !u.get("mustered",false))
 	if people.is_empty() or people.any(func(u):return u.role=="hand"):return false
 	var sent=0
 	var base=PI*.5-site.angle
@@ -54,13 +56,15 @@ func command(site,group):
 			u.anchor=u.goal
 			sent+=1
 	if !sent:return false
-	g.clickmark=site.p
-	g.marking=1.25
-	g.mixbus.pick("move")
-	g.inform("Resting at the lodge   /   Two or more bring a new family",3.)
+	if side==(g.local_team if g.mp_active else 0):
+		g.clickmark=site.p
+		g.marking=1.25
+		g.mixbus.pick("move")
+		g.inform("Resting at the lodge   /   Two or more bring a new family",3.)
 	return true
 
 func room(side):
+	if g.mp_active:return g.get_limit(side)-g.get_unit_count(side)-g.get_training(side).size()-int(g.get_respawn(side)>.0)
 	if !side:return g.limit-g.player_count-g.training.size()-int(g.respawn>.0)
 	var n=0
 	for u in g.units:
@@ -93,7 +97,8 @@ func step():
 			list.append(u.id)
 			resting[s.id]=list
 			if u.hp<u.max:u.hp=minf(u.max,u.hp+HEAL*.5)
-			if !u.team:g.mana=minf(150.,g.mana+LIGHT*.5)
+			if g.mp_active:g.set_mana(u.team,minf(150.,g.get_mana(u.team)+LIGHT*.5))
+			elif !u.team:g.mana=minf(150.,g.mana+LIGHT*.5)
 			else:g.tide.rival.s.light=minf(150.,g.tide.rival.s.light+LIGHT*.5)
 			break
 	idle=now

@@ -115,31 +115,35 @@ func capacity():
 			beds[s.team]+=4*s.level
 			completed_lodges[s.team]+=1
 	g.limit=beds[0]
+	if g.get("team_limit"):
+		g.team_limit[0]=beds[0]
+		g.team_limit[1]=beds[1]
 	# Families we took in sleep here too, and never move out.
 	if g.get("mission") and g.mission.has_method("lodgers"):g.limit-=g.mission.lodgers()
 	for i in 2:update_pile(i)
 func update_pile(side):
 	if racks.size()<=side:return
 	for j in 5:racks[side][j].visible=j==0 or wood[side]>(j-1)*11
-func requirement(id):
+func requirement(id,side=0):
 	if !A.allowed(id):return "Switched off in rules.cfg."
-	if id=="lookout" and lookout_count(0)>=LOOKOUT_LIMIT:
+	var gate_own=1-2*side
+	if id=="lookout" and lookout_count(side)>=LOOKOUT_LIMIT:
 		var slot=false
 		for i in g.gates.size():
-			if g.gates[i].own==1 and !gate_post(i):
+			if g.gates[i].own==gate_own and !gate_post(i):
 				slot=true
 				break
 		if !slot:return "Four home lookouts. Secure a new gate for an outpost."
 	if g.testing:return ""
 	var item=A.ACTIONS[id]
-	if item.get("hall",false) and !halls[0]:return "Complete a hall first."
+	if item.get("hall",false) and !halls[side]:return "Complete a hall first."
 	if item.get("dye",false):
-		if !dyes[0]:return "Build a dye house first."
-		var full=g.covert.why() if g.get("covert") else ""
+		if !dyes[side]:return "Build a dye house first."
+		var full=g.covert.why(side) if g.get("covert") else ""
 		if full!="":return full
-	if item.get("wood",0)>wood[0]:return "You need "+str(item.wood)+" timber."
-	if item.kind in ["build","upgrade"] and hand_count[0]==0:return "Train a builder to work on this site."
-	if item.kind=="boat" and g.fleet!=null and g.fleet.count_side(0)>=6:return "Six craft already in service."
+	if item.get("wood",0)>wood[side]:return "You need "+str(item.wood)+" timber."
+	if item.kind in ["build","upgrade"] and hand_count[side]==0:return "Train a builder to work on this site."
+	if item.kind=="boat" and g.fleet!=null and g.fleet.count_side(side)>=6:return "Six craft already in service."
 	return ""
 func nearby(p,side=-1,r=0.):
 	var best=null
@@ -560,7 +564,7 @@ func shield_home():
 
 func damage(s,amount,velocity=Vector2.ZERO,cause="impact",contact_made=false):
 	if s==null or s.state=="ruin" or health(s)<=0:return
-	if !s.team and g.home_guard:g.home_guard.alarm(s.p)
+	if (s.team==0 or g.mp_active) and g.home_guard:g.home_guard.alarm(s.p,s.team)
 	if g.testing and !s.team and s.kind=="hearth":return
 	if s.team and s.kind=="hearth" and g.get("mission") and g.mission.shields_rival():
 		g.mission.deflect()
@@ -572,7 +576,7 @@ func damage(s,amount,velocity=Vector2.ZERO,cause="impact",contact_made=false):
 		g.rites.fires.strike("site",s,cause)
 		recoil(s,amount,velocity,cause)
 	s.touched=g.elapsed
-	if !s.team:
+	if s.team==(g.local_team if g.mp_active else 0):
 		if s.kind=="hearth":
 			g.home_flash=.46
 			if g.elapsed-g.hit_time>9.:
@@ -661,13 +665,14 @@ func collapse(s,salvage=false,velocity=Vector2.ZERO,cause="impact"):
 	visuals.erase(s.id)
 	capacity()
 func unspent_refund(s)->Vector2i:
-	if !s or s.team or s.kind=="hearth" or s.state not in ["building","upgrading"] or s.duration<=.0:return Vector2i.ZERO
+	if !s or (!g.mp_active and s.team) or s.kind=="hearth" or s.state not in ["building","upgrading"] or s.duration<=.0:return Vector2i.ZERO
 	var unspent=clampf(1.-s.progress/s.duration,.0,1.)
 	return Vector2i(floori(s.paid*unspent*.8),floori(s.paid_light*unspent*.8))
 
 func salvage(s)->Vector2:
 	var raw=unspent_refund(s)
-	return Vector2(raw.x,minf(raw.y,maxf(.0,150.-g.mana)))
+	var cur_mana:float=g.get_mana(s.team) if s else g.mana
+	return Vector2(raw.x,minf(raw.y,maxf(.0,150.-cur_mana)))
 
 func refund_label(amount)->String:
 	if amount>.0 and amount<.01:return "<0.01"
@@ -677,15 +682,16 @@ func refund_label(amount)->String:
 	return "%.2f"%amount
 
 func bring_back(s):
-	if s.team or s.kind=="hearth" or s.state not in ["building","upgrading"]:return
+	if (!g.mp_active and s.team) or s.kind=="hearth" or s.state not in ["building","upgrading"]:return
 	# Keep the actual credit in double precision. A display vector
 	# could leave 149.999999 light instead of reaching the cap.
+	var side:int=s.team
 	var value=unspent_refund(s)
 	var lumber=value.x
-	var before=g.mana
-	wood[0]+=lumber
-	g.mana=minf(150.,g.mana+value.y)
-	var light=refund_label(g.mana-before)
+	var before:float=g.get_mana(side)
+	wood[side]+=lumber
+	g.set_mana(side,minf(150.,before+value.y))
+	var light=refund_label(g.get_mana(side)-before)
 	if s.state=="upgrading":
 		var pending=s.has("frame_done")
 		disband(s,pending)
@@ -698,14 +704,17 @@ func bring_back(s):
 			v.frame=[]
 			v.fill=[]
 	else:collapse(s,true)
-	update_pile(0)
+	update_pile(side)
 	g.mixbus.spot("carry",s.p,.42,.3)
-	g.inform("Site cancelled   /   %d timber and %s light salvaged"%[lumber,light])
-func cancel_site():
+	if side==(g.local_team if g.mp_active else 0):
+		g.inform("Site cancelled   /   %d timber and %s light salvaged"%[lumber,light])
+func cancel_site(site_id=0,side=-1):
 	if g.get("journal_hook"):g.trace_intent("cancel_site")
-	if !registry.has(selected):return false
-	var site=registry[selected]
-	if site.team or site.state not in ["building","upgrading"]:return false
+	var target_id=site_id if site_id>0 else selected
+	var team_side=side if side>=0 else g.local_team
+	if !registry.has(target_id):return false
+	var site=registry[target_id]
+	if site.team!=team_side or site.state not in ["building","upgrading"]:return false
 	bring_back(site)
 	return true
 
@@ -972,15 +981,17 @@ func assign_wood(u,lot,forced=false,preview=false):
 	u.appointed=forced
 	lot.reserve=u.id
 	return true
-func work_group(all_land=false)->Array:
-	var eligible=func(u):return !u.team and accepts_work(u) and u.stun<=.0 and !u.garrison and !u.reserved_watch
-	var group=g.chosen.filter(eligible)
+func work_group(all_land=false,side=-1)->Array:
+	var team_side=side if side>=0 else g.local_team
+	var eligible=func(u):return u.team==team_side and accepts_work(u) and u.stun<=.0 and !u.garrison and !u.reserved_watch
+	var group=g.chosen.filter(eligible) if team_side==g.local_team else []
 	return g.units.filter(eligible) if all_land or group.is_empty() else group
 
-func call_to_work():
-	var group=work_group()
+func call_to_work(side=-1):
+	var team_side=side if side>=0 else g.local_team
+	var group=work_group(team_side!=g.local_team,team_side)
 	if group.is_empty():
-		g.reject("No builders available on land.")
+		if team_side==g.local_team:g.reject("No builders available on land.")
 		return
 	for u in group:
 		# Returning idle hands to work must not reassign active ones or
@@ -990,9 +1001,10 @@ func call_to_work():
 			clear_job(u)
 			u.auto_work=true
 		if u.task=="":u.next_job=.0
-	g.mixbus.say("jobs")
-	g.inform("Builders at work   /   %d"%group.size())
-	g.mixbus.fx("click",.5)
+	if team_side==g.local_team:
+		g.mixbus.say("jobs")
+		g.inform("Builders at work   /   %d"%group.size())
+		g.mixbus.fx("click",.5)
 # New maritime chapters can use their established beachhead as a supply
 # point. Keep the existing village piles and harvest radius everywhere else.
 func supply_point(u,fallback):
@@ -1042,15 +1054,18 @@ func clear_requests(site):
 		if request.get("kind")=="site" and request.id==site.id:u.after_delivery={}
 
 func work_preview(p)->String:
-	return work_at(p,true)
+	return work_at(p,true,g.local_team,g.chosen)
 
-func work_order(p):
-	return work_at(p,false)
+func work_order(p,side=-1,unit_group=null):
+	var team_side=side if side>=0 else g.local_team
+	var src=unit_group if unit_group!=null else g.chosen
+	return work_at(p,false,team_side,src)
 
-func work_at(p,preview):
-	var group=g.chosen.filter(func(u):return u.role=="hand" and !u.ship)
+func work_at(p,preview,side=0,src=null):
+	var list=src if src!=null else g.chosen
+	var group=list.filter(func(u):return u.team==side and u.role=="hand" and !u.ship)
 	if group.is_empty():return "" if preview else false
-	var site=nearby(p,0,.62)
+	var site=nearby(p,side,.62)
 	if site and site.state=="ready" and health(site)>=site.max:site=null
 	var lot=lot_at(p) if !site else null
 	if !site and !lot:return "" if preview else false
@@ -1072,14 +1087,16 @@ func work_at(p,preview):
 			queued+=1
 	if preview:return "invalid"
 	if now+queued==0:
-		if site and site.builders>=ATTEND:g.reject("Two builders are already on this job.")
-		elif site:g.reject("Builders need a clear route. Repairs need spare timber.")
-		else:g.reject("That grove is busy or unreachable.")
+		if side==g.local_team:
+			if site and site.builders>=ATTEND:g.reject("Two builders are already on this job.")
+			elif site:g.reject("Builders need a clear route. Repairs need spare timber.")
+			else:g.reject("That grove is busy or unreachable.")
 		return true
-	var title="Builders assigned" if site else "Harvesting timber"
-	var note=str(now) if !queued else ("%d now, %d after delivery"%[now,queued] if now else "%d after delivery"%queued)
-	g.inform(title+"   /   "+note,2.4)
-	g.mixbus.say("jobs")
+	if side==g.local_team:
+		var title="Builders assigned" if site else "Harvesting timber"
+		var note=str(now) if !queued else ("%d now, %d after delivery"%[now,queued] if now else "%d after delivery"%queued)
+		g.inform(title+"   /   "+note,2.4)
+		g.mixbus.say("jobs")
 	return true
 func lot_at(p):
 	var distance=.94

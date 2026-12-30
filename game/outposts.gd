@@ -52,25 +52,26 @@ func damage_area(p,radius,amount,velocity=Vector2.ZERO,side=-1,touched=null,caus
 	return n
 func damage(r,amount,velocity=Vector2.ZERO,cause="impact"):
 	if !r.alive:return
-	var home=r.kind=="hearth" and r.side==0
+	var home=r.kind=="hearth" and (g.mp_active or r.side==0)
 	if home:
 		if g.testing:return
-		r.hp=g.hp
+		r.hp=g.get_hp(r.side)
 	r.hp=maxf(.0,r.hp-amount)
 	if cause=="smoulder" and r.hp>.0:
-		if home:g.hp=r.hp
+		if home:g.set_hp(r.side,r.hp)
 		return
 	if r.hp>.0 and amount>.0:g.rites.fires.strike("post",r,cause)
 	r.touched=2.7
 	r.tone=clampf(amount/66.,.26,1.)
 	if r not in hits:hits.append(r)
 	if home:
-		g.hp=r.hp
-		g.home_flash=.72
-		if g.elapsed-g.hit_time>12.:
-			g.hit_time=g.elapsed
-			g.mixbus.say("danger",true)
-			g.inform("Your hearth is under attack.   Space   Return home",4.)
+		g.set_hp(r.side,r.hp)
+		if r.side==(g.local_team if g.mp_active else 0):
+			g.home_flash=.72
+			if g.elapsed-g.hit_time>12.:
+				g.hit_time=g.elapsed
+				g.mixbus.say("danger",true)
+				g.inform("Your hearth is under attack.   Space   Return home",4.)
 	if r.hp<=0.:
 		break_up(r,velocity,false,cause)
 		return
@@ -81,10 +82,12 @@ func damage(r,amount,velocity=Vector2.ZERO,cause="impact"):
 
 func sync():
 	if g.expedition:return
-	var home=post(g.BASE,0)
-	if home:
-		home.hp=g.hp
-		if g.hp<=0. and !g.testing:break_up(home)
+	var sides_list=[0,1] if g.mp_active else [0]
+	for s_i in sides_list:
+		var home=post(g.get_home(s_i),s_i)
+		if home:
+			home.hp=g.get_hp(s_i)
+			if home.hp<=0. and !g.testing:break_up(home)
 
 func break_up(r,velocity=Vector2.ZERO,silent=false,cause="collapse"):
 	if !r.alive:return
@@ -98,17 +101,19 @@ func break_up(r,velocity=Vector2.ZERO,silent=false,cause="collapse"):
 	var was_lodge=false
 	var occupied_rooms=0
 	var unfinished=false
-	if r.kind=="house" and !r.side and !g.expedition:
-		for l in g.lodges.duplicate():
+	if r.kind=="house" and !g.expedition and (g.mp_active or !r.side):
+		var l_list=g.team_lodges[r.side] if g.mp_active else g.lodges
+		var cons=g.constructions[r.side] if (g.mp_active and g.constructions.size()>r.side) else g.get("construction")
+		for l in l_list.duplicate():
 			if l.node==node:
 				was_lodge=true
 				unfinished=l.time>0.
-				if g.get("construction"):g.construction.demolish(l,silent)
+				if cons:cons.demolish(l,silent)
 				if l.time<=0.:occupied_rooms=4
-				g.lodges.erase(l)
-	elif r.kind=="house" and r.side==1 and g.get("twin"):unfinished=g.twin.house_lost(node,silent)
-	elif r.kind=="hearth" and !r.side:
-		g.hp=.0
+				l_list.erase(l)
+	elif r.kind=="house" and r.side==1 and !g.mp_active and g.get("twin"):unfinished=g.twin.house_lost(node,silent)
+	elif r.kind=="hearth" and (g.mp_active or !r.side):
+		g.set_hp(r.side,.0)
 	if r.solid:w.unblock(r.p)
 	if is_instance_valid(g.climate):
 		for tree in g.climate.woods.duplicate():
@@ -117,8 +122,10 @@ func break_up(r,velocity=Vector2.ZERO,silent=false,cause="collapse"):
 		for item in g.lab_sites.duplicate():
 			if item.p.is_equal_approx(r.p):g.lab_sites.erase(item)
 	if !silent and was_lodge:
-		g.limit=maxi(4,g.limit-occupied_rooms)
-		g.inform("A lodge was lost. Rebuild to restore beds." if occupied_rooms else "The unfinished lodge collapsed.",3.1)
+		if g.mp_active:g.team_limit[r.side]=maxi(4,g.team_limit[r.side]-occupied_rooms)
+		else:g.limit=maxi(4,g.limit-occupied_rooms)
+		if r.side==(g.local_team if g.mp_active else 0):
+			g.inform("A lodge was lost. Rebuild to restore beds." if occupied_rooms else "The unfinished lodge collapsed.",3.1)
 	if !silent:
 		if r.kind=="hearth" and cause not in ["wave","tsunami","surf"] and w.altitude(r.p)>=.13:
 			g.climate.blaze(r.p,.03,.87,3.8)
@@ -181,6 +188,7 @@ func restore(data):
 				break
 	for r in records:
 		if r.alive:r.id=ids.get(uid(r),r.id)
+	records.sort_custom(func(a,b):return a.id<b.id)
 	next=data.get("next",next)
 	broken=data.get("broken",broken)
 	sync()

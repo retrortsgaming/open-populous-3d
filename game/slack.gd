@@ -30,10 +30,10 @@ func _init(game,owner_ref):
 	w=g.world
 	o=owner_ref
 
-func why():
+func why(side=0):
 	if !g.expedition:return "Slack Water belongs to The Long Tide."
-	if !o.vigils.knows("slack"):return "An old song. A Song House can teach it."
-	if used[0]:return "The sea holds still only once."
+	if !o.vigils.knows("slack",side):return "An old song. A Song House can teach it."
+	if used[side]:return "The sea holds still only once."
 	if on:return "The water is already standing."
 	if g.tide and g.tide.turns<TIDE:return "The sea will not listen before tide %d."%TIDE
 	return ""
@@ -82,7 +82,10 @@ func begin(side):
 	g.mixbus.spot("tide",p,.8,1.)
 	g.mixbus.hero("rift",p,.55)
 	g.inform("The sea is standing still." if !side else "The rival Navigator has stopped the sea.",4.)
-	if !g.casting==null:g.casting.clear(false)
+	if g.mp_active:
+		for c_obj in g.castings:
+			if c_obj:c_obj.clear(false)
+	elif g.casting!=null:g.casting.clear(false)
 	if g.armed!="":g.cancel_target()
 	return true
 
@@ -216,7 +219,7 @@ func step(dt):
 			if age>=FALL:
 				on=false
 				var p=s.p
-				g.tide.victory(s.won,p,"Slack Water.   The last duel is won." if !s.won else "Slack Water.   The last duel is lost.")
+				g.tide.victory(s.won,p,"Slack Water.   The last duel is won." if s.won==(g.local_team if g.mp_active else 0) else "Slack Water.   The last duel is lost.")
 
 # Nobody waits at the edge. A fighter with nothing to do walks to the
 # nearest enemy, and nobody leaves the ring.
@@ -242,7 +245,7 @@ func _press():
 		if best:
 			var stop=1.4 if u.role=="guardian" else 4.6
 			if sqrt(d)>stop:g.order(u,best.p+best.p.direction_to(u.p)*stop*.8)
-	_rival()
+	if !g.mp_active:_rival()
 
 func _rival():
 	var ai=g.tide.rival

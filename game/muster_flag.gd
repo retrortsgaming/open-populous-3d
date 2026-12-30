@@ -12,6 +12,7 @@ var w
 var points={}
 var home_selected=false
 var quick
+var quick_red
 var last_hover=[]
 var hover_result=""
 var display_key=[]
@@ -23,26 +24,30 @@ func _init(game):
 	g=game
 	w=g.world
 	quick={"id":HOME,"team":0,"kind":"hearth","state":"ready","p":g.BASE,"r":1.2831,"angle":.0,"hp":480.,"max":480.}
+	quick_red={"id":2,"team":1,"kind":"hearth","state":"ready","p":g.RED,"r":1.28*.91,"angle":.28,"hp":480.,"max":480.}
 
-func producer(id):
+func producer(id,side=-1):
+	var team_side=side if side>=0 else g.local_team
 	if id<=0:return null
 	if !g.expedition:
-		if id!=HOME or g.hp<=.0:return null
-		quick.hp=g.hp
-		return quick
+		var want=2 if team_side==1 else HOME
+		if id!=want or g.get_hp(team_side)<=.0:return null
+		var q=quick_red if team_side==1 else quick
+		q.hp=g.get_hp(team_side)
+		return q
 	if !g.village:return null
 	var site=g.village.registry.get(id)
-	if !site or site.team or site.state!="ready" or site.kind not in ["hearth","hall","dyehouse"]:return null
+	if !site or site.team!=team_side or site.state!="ready" or site.kind not in ["hearth","hall","dyehouse"]:return null
 	return site if g.village.health(site)>.0 else null
 
-func available(id):
-	return producer(id)!=null
+func available(id,side=-1):
+	return producer(id,side)!=null
 
 func current():
 	if !g.chosen.is_empty() or (g.scout and g.scout.selected) or (g.fleet and g.fleet.current):return null
 	if g.combat and g.combat.watch.focused:return null
-	if g.expedition:return producer(g.village.selected) if g.village else null
-	return producer(HOME) if home_selected else null
+	if g.expedition:return producer(g.village.selected,g.local_team) if g.village else null
+	return producer(2 if g.local_team==1 else HOME,g.local_team) if home_selected else null
 
 func selected():
 	return current()!=null
@@ -56,38 +61,43 @@ func has_point():
 	var site=current()
 	return site!=null and points.has(site.id)
 
-func hearth_id():
+func hearth_id(side=-1):
+	var team_side=side if side>=0 else g.local_team
 	if g.expedition and g.village:
 		for site in g.village.sites:
-			if site.kind=="hearth" and !site.team:return site.id
-	return HOME
+			if site.kind=="hearth" and site.team==team_side:return site.id
+	return 2 if team_side==1 else HOME
 
-func source_id(role):
+func source_id(role,side=-1):
+	var team_side=side if side>=0 else g.local_team
 	var workshop="dyehouse" if A.ACTIONS[role].get("dye",false) else "hall"
-	if !g.expedition or !(A.ACTIONS[role].get("hall",false) or workshop=="dyehouse"):return hearth_id()
-	var site=current()
+	if !g.expedition or !(A.ACTIONS[role].get("hall",false) or workshop=="dyehouse"):return hearth_id(team_side)
+	var site=current() if team_side==g.local_team else null
 	if site and site.kind==workshop:return site.id
 	# Never depend on iteration order when multiple Halls were restored.
 	var first=0
 	var flagged=0
 	for candidate in g.village.sites:
-		if candidate.kind!=workshop or !available(candidate.id):continue
+		if candidate.kind!=workshop or !available(candidate.id,team_side):continue
 		if !first or candidate.id<first:first=candidate.id
 		if points.has(candidate.id) and (!flagged or candidate.id<flagged):flagged=candidate.id
 	if flagged:return flagged
-	return first if first else hearth_id()
+	return first if first else hearth_id(team_side)
 
 func blur():
 	home_selected=false
 	if g.village and available(g.village.selected):g.village.selected=0
 
 func home_at(screen):
-	if g.expedition or g.front or g.hp<=.0 or !g.visible_at(g.BASE):return false
-	if g.sight and is_instance_valid(g.home_node) and g.sight.fraction(g.home_node)>.8:return false
-	var top=w.spot(g.BASE,2.18)
+	var me=g.local_team if g.mp_active else 0
+	var hp_here=g.get_hp(me)
+	var pos=g.get_home(me)
+	if g.expedition or g.front or hp_here<=.0 or !g.visible_at(pos):return false
+	if me==0 and g.sight and is_instance_valid(g.home_node) and g.sight.fraction(g.home_node)>.8:return false
+	var top=w.spot(pos,2.18)
 	if g.cam.is_position_behind(top):return false
 	var peak=g.cam.unproject_position(top)
-	var base=g.position2(g.BASE,.12)
+	var base=g.position2(pos,.12)
 	var edge=g.cam.unproject_position(top+g.cam.basis.x*1.04)
 	var near=Geometry2D.get_closest_point_to_segment(screen,base,peak)
 	return near.distance_to(screen)<maxf(5.,peak.distance_to(edge))
@@ -126,7 +136,7 @@ func clear():
 
 func lost(id):
 	points.erase(id)
-	if !g.expedition and id==HOME:home_selected=false
+	if !g.expedition and id==(2 if g.mp_active and g.local_team==1 else HOME):home_selected=false
 	if !display_key.is_empty() and display_key[0]==id:display_key.clear()
 	last_hover.clear()
 
@@ -344,35 +354,37 @@ func preview(p):
 	hover_result="" if origin!=null and w.reachable(origin,goal) else "No route from this building."
 	return hover_result
 
-func assign(id,p):
+func assign(id,p,side=-1):
+	var team_side=side if side>=0 else g.local_team
 	if g.get("journal_hook"):g.trace_intent("rally",p,"",false,id)
-	var site=producer(id)
+	var site=producer(id,team_side)
 	if !site:return false
 	var goal=destination(p)
 	if goal==null:
-		g.reject("Rally on open land. Raise a crossing with Upwell.")
+		if team_side==g.local_team:g.reject("Rally on open land. Raise a crossing with Upwell.")
 		return false
 	var origin=exit_at(site)
 	if origin==null:
-		g.reject("Clear a path out of this building.")
+		if team_side==g.local_team:g.reject("Clear a path out of this building.")
 		return false
 	goal=g.waypoints.stance(goal)
 	var path=w.path(origin,goal)
 	if path.is_empty():
-		g.reject("No route from this building. Try Upwell.")
+		if team_side==g.local_team:g.reject("No route from this building. Try Upwell.")
 		return false
 	points[id]=goal
-	set_trail(site,origin,goal,path)
-	g.mixbus.pick("move")
-	g.inform("Rally point set. New recruits will march here.",2.35)
+	if team_side==g.local_team:
+		set_trail(site,origin,goal,path)
+		g.mixbus.pick("move")
+		g.inform("Rally point set. New recruits will march here.",2.35)
 	return true
 
-func recruit(role,id=0):
+func recruit(role,id=0,side=0):
 	# Preserve a queued order's identity even when the Hall is lost.
 	# A paid job still completes at the hearth in that case.
-	var site=producer(id) if id else null
-	if !site:site=producer(hearth_id())
-	var u=open_door(site,role,g.BASE+EXIT)
+	var site=producer(id,side) if id else null
+	if !site:site=producer(hearth_id(side),side)
+	var u=open_door(site,role,g.get_home(side)+EXIT)
 	if !u or !site or !points.has(site.id):return u
 	if role=="hand":u.auto_work=false
 	var goal=points[site.id]
@@ -382,7 +394,7 @@ func recruit(role,id=0):
 		if g.order(u,to,role=="hand") or (to!=goal and g.order(u,goal,role=="hand")):
 			u.anchor=u.goal
 			return u
-	if g.elapsed>=warning:
+	if side==g.local_team and g.elapsed>=warning:
 		warning=g.elapsed+5.
 		g.inform("Rally route blocked. Select the building to move its flag.",3.5)
 	return u

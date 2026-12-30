@@ -32,7 +32,10 @@ func to_chart(p,shift,ctrl,alt,camp=null):
 		g.scout.dispatch(p)
 		return
 	if producing():
-		g.rally.send(p)
+		if g.mp_active and g.mp_session:
+			var rsite=g.rally.current()
+			if rsite:g.mp_session.submit_command({"t":"rally","prod":rsite.id,"p":p,"clear":p.distance_squared_to(rsite.p)<=rsite.r*rsite.r})
+		else:g.rally.send(p)
 		return
 	# Recorded clicks carry their own modifiers. Direct HUD calls can
 	# omit them and fall back to the current keyboard state.
@@ -43,7 +46,8 @@ func to_chart(p,shift,ctrl,alt,camp=null):
 	if camp and !g.chosen.is_empty() and !forced and !queue and !loop and !h.discovery.full():
 		g.send_to_settler(camp.p)
 	elif !g.chosen.is_empty() and !forced and g.get("waypoints") and (queue or loop):
-		g.waypoints.command(p,loop)
+		if g.mp_active and g.mp_session:g.mp_session.submit_command({"t":"waypoint","u":g.MpCommands.ids_of(g.chosen,g.local_team),"p":p,"patrol":loop})
+		else:g.waypoints.command(p,loop)
 	else:g.send(p,forced)
 func routes():
 	preview.clear()
@@ -129,7 +133,7 @@ func rally_hint():
 func rally_strip(x,top):
 	var site=g.rally.current()
 	visible_producer=site.id if site else 0
-	var hp=g.village.health(site) if g.village and site else g.hp
+	var hp=g.village.health(site) if g.village and site else g.get_hp(g.local_team)
 	var capacity=site.max if site else 480.
 	var damaged=g.expedition and hp<capacity-.1
 	var placed=g.rally.has_point()
@@ -327,7 +331,9 @@ func action(id):
 		"train_rally":
 			if visible_producer>=0 and visible_producer==producer_id():g.deck(3 if g.expedition else 2)
 		"clear_rally":
-			if visible_producer>=0 and visible_producer==producer_id() and g.rally.has_point():g.rally.clear()
+			if visible_producer>=0 and visible_producer==producer_id() and g.rally.has_point():
+				if g.mp_active and g.mp_session:g.mp_session.submit_command({"t":"rally","prod":visible_producer,"clear":true})
+				else:g.rally.clear()
 		"unlock_all":
 			if g.testing and g.has_method("toggle_free_play"):g.toggle_free_play()
 		"watch_scout":
@@ -340,19 +346,25 @@ func action(id):
 			if g.fleet:g.fleet.cycle()
 		"follow":g.tracking=!g.tracking
 		"unload":
-			if g.fleet:g.fleet.unload()
+			if g.fleet:
+				if g.mp_active and g.mp_session and g.fleet.current:g.mp_session.submit_command({"t":"ferry_move","craft":g.fleet.current,"unload":true})
+				else:g.fleet.unload()
 		"withdraw_watch":
 			var t=focused_post()
-			if t and t.get("gunner",0):g.combat.watch.release(t)
+			if t and t.get("gunner",0):
+				if g.mp_active and g.mp_session:g.mp_session.submit_command({"t":"watch_release","tower":t.id})
+				else:g.combat.watch.release(t)
 		"pick_archer":
 			var t=focused_post()
 			if t and !t.get("gunner",0):select_archer(t)
 		"cancel_site":
-			if can_cancel_site():g.village.cancel_site()
+			if can_cancel_site():
+				if g.mp_active and g.mp_session:g.mp_session.submit_command({"t":"cancel_site","site":g.village.selected})
+				else:g.village.cancel_site()
 		"cancel_craft":g.fleet.raising.cancel()
 		"expand_site":
 			var s=g.village.registry.get(g.village.selected) if g.village else null
-			if s and !s.team and s.state=="ready":
+			if s and s.team==g.local_team and s.state=="ready":
 				g.arm("upgrade")
 				if g.armed=="upgrade":
 					g.invoke(s.p)
@@ -387,7 +399,7 @@ func timber_hint():
 	var halted=0
 	for u in crew:
 		if !u.auto_work:halted+=1
-	var stock="%d timber"%g.village.wood[0]
+	var stock="%d timber"%g.village.wood[g.local_team]
 	if g.tide and !h.campaign.active():
 		var gate=g.gates[g.tide.mark].name
 		var reserve=g.village.reserve()
@@ -396,14 +408,14 @@ func timber_hint():
 			return stock+"    /    "+detail+("    /    K   Select builders" if count else "")
 		stock+="    /    Keep %d for %s gate"%[g.tide.PRICE,gate]
 	if count==0:
-		return stock+"    /    "+("No builder available right now" if g.village.hand_count[0] else "Alt + 2   Hire a builder")
+		return stock+"    /    "+("No builder available right now" if g.village.hand_count[g.local_team] else "Alt + 2   Hire a builder")
 	if halted:return stock+"    /    %d stopped    /    K selects builders, Alt + 5 resumes work"%halted
 	return stock+"    /    Click or press K to select "+("one builder" if count==1 else "%d builders"%count)
 func site_hint():
 	if !visible_project or !g.village:return ""
 	var s=g.village.registry.get(visible_project)
 	if !s or s.builders:return ""
-	if !g.village.hand_count[0]:return "Alt + 2   Train a builder. Your first builder needs no spare bed."
+	if !g.village.hand_count[g.local_team]:return "Alt + 2   Train a builder. Your first builder needs no spare bed."
 	return "K   Select builders and right-click the site. Up to two can work together."
 # Use current positions and live routes. A stale goal survives a blocked path,
 # death, retreat or spell interruption and cannot justify a direction hint.
@@ -429,8 +441,9 @@ func twin_guide():
 func hint():
 	if h.rail.HEART.has_point(h.cursor):
 		if g.get("free_play"):return "Hearth    /    Protected while Unlock all is on."
-		var health="Hearth   %d / 480"%maxi(0,ceili(g.hp))
-		if g.village and g.hp<480.:return health+"    /    Select builders and right-click the hearth to repair it with timber."
+		var my_hp=g.get_hp(g.local_team)
+		var health="Hearth   %d / 480"%maxi(0,ceili(my_hp))
+		if g.village and my_hp<480.:return health+"    /    Select builders and right-click the hearth to repair it with timber."
 		return health+"    /    Space takes you home. Defend the hearth to stay in the match."
 	if h.rail.LIGHT.has_point(h.cursor):
 		if g.testing:return "Test mode    /    Light never runs out."
