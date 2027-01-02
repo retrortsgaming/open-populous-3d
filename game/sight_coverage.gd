@@ -24,12 +24,14 @@ void fragment(){
 """
 const TIMBER="""shader_type spatial;
 render_mode cull_disabled;
+#include "res://land_air.gdshaderinc"
 void fragment(){
 	ALBEDO=COLOR.rgb;
 	ROUGHNESS=.86;
+	EMISSION+=land_air(VERTEX,VIEW,VIEW_MATRIX);
 }
 """
-const PARAMS=["map","dye","detail","leaf","sight_mask","red","banner","hull","yard","structure","mineral","species","look_groves","look_snow","echo","rich","climate","time","read","crowd","tall","lived","alive"]
+const PARAMS=["map","dye","detail","peak_stone","leaf","sight_mask","red","banner","hull","yard","structure","mineral","species","look_groves","look_snow","echo","rich","climate","time","read","crowd","tall","lived","alive"]
 var shaders={}
 var paints={}
 
@@ -41,7 +43,7 @@ func make(paint):
 		source=paint.shader
 		if !source:return null
 		var shader_name=source.resource_path.get_file()
-		if shader_name not in ["landscape.gdshader","canopy.gdshader","team.gdshader","canvas.gdshader","lookout_wood.gdshader","bow_stave.gdshader","scaffold.gdshader","gear.gdshader","dye_cloth.gdshader","dye_bath.gdshader","room.gdshader"]:return null
+		if shader_name not in ["landscape.gdshader","canopy.gdshader","team.gdshader","canvas.gdshader","lookout_wood.gdshader","bow_stave.gdshader","scaffold.gdshader","gear.gdshader","dye_cloth.gdshader","house_cloth.gdshader","pennon.gdshader","dye_bath.gdshader","room.gdshader","timber.gdshader"]:return null
 		text=source.code
 	elif paint is StandardMaterial3D and paint.vertex_color_use_as_albedo:
 		text=TIMBER

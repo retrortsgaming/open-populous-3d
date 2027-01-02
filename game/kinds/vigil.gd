@@ -1,7 +1,9 @@
 extends "res://kinds/base.gd"
 
 # A flag in the dark. While it flies, boats find the gap in the reef and
-# raiders find the hill. While it is down, both wait, but not for ever.
+# raiders find the hill. While it is down, both wait, but not for ever. Once the
+# last boat that may turn back has done so, the rest come in whatever happens at
+# the pole, as long as two of ours stand there, and the flag goes up by itself.
 const HOLD=3.
 const EVERY_RAID=24
 const PASS=15        # seconds one boat takes to slip through
@@ -21,6 +23,8 @@ func manned():return near(w.CROWN,3.95).size()>=2
 func flying():return s().flag and aux("flew")==1
 func through():return s().count+s().lost
 func patience():return int(task().patience)
+func spent():return s().lost>=int(task().n)-int(task().least)
+const LOWERED=12*HZ
 
 func click(screen,_p):
 	if through()>=int(task().n) or !g.visible_at(post()):return false
@@ -50,7 +54,11 @@ func step():
 	if through()>=total:
 		if s().clock%HZ==0:living()
 		return
-	var up=s().flag and manned() and foes(post(),HOLD)==0
+	if !s().flag and spent() and aux("down")>=LOWERED:
+		s().flag=true
+		g.mixbus.spot("ropes",post(),.8,.2,821)
+		g.inform("The last boats can't wait. The flag goes up again.",4.)
+	var up=s().flag and manned() and (spent() or foes(post(),HOLD)==0)
 	if up!=(aux("flew")==1):
 		a.flew=int(up)
 		if !up and s().count>0:v.tale.event("down1")
@@ -92,7 +100,7 @@ func _boat(turned):
 	if s().marks.size()<24:s().marks.append({"id":"boat%d"%through(),"p":site(),"at":s().clock,"done":2 if turned else 1})
 	if turned:
 		v.tale.event("turned%d"%s().lost)
-		g.inform("One of the boats is turning back.",3.)
+		g.inform("One of the boats is turning back." if !spent() else "No more boats turn back. Keep two people at the pole and the rest come through.",3. if !spent() else 5.)
 	else:
 		v.tale.event("count%d"%s().count)
 		g.mixbus.spot("tv_paper1",post(),.4,.3,840)
@@ -108,7 +116,8 @@ func leave():
 func target():return post()
 # The arrow over the golden ball: from high up the pole stands behind the shrine.
 func calls():return [{"p":post(),"h":2.12}] if through()<int(task().n) else []
-func progress():return "%d through%s"%[s().count,"" if s().lost==0 else ", %d lost"%s().lost]
+func progress():return "%d of %d boats%s"%[s().count,int(task().n)," in" if s().lost==0 else ", %d lost"%s().lost]
+func blocked():return !spent() and foes(post(),HOLD)>0
 func ratio():return float(through())/float(task().n)
 func headline():return ""
 func hint():
@@ -117,5 +126,10 @@ func hint():
 		var left=patience()-aux("down")/HZ
 		return "The flag is down. A boat turns back in %d s. Click the pole to raise it."%maxi(0,left) if left<=25 else "The flag is down. No more climbers. Click the pole when you're ready."
 	if !manned():return "Bring two people to the pole. The flag won't fly without them."
-	return ""
-func banner():return "Under attack" if s().foes.size()>0 and foes(post(),9.)>0 else ""
+	if blocked():return "Clear the raiders off the pole. No boat passes while they are there."
+	return "Keep two people at the pole. A boat comes through every %d seconds."%int(task().every)
+func banner():
+	if through()>=int(task().n):return ""
+	if s().flag and !manned():return "Bring two people to the pole. The flag won't fly without them."
+	if s().flag and blocked():return "Clear the raiders off the pole. No boat passes while they are there."
+	return "Under attack" if s().foes.size()>0 and foes(post(),9.)>0 else ""

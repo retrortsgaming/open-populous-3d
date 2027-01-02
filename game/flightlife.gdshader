@@ -1,5 +1,6 @@
 shader_type spatial;
 render_mode cull_disabled, diffuse_burley, specular_disabled;
+#include "res://land_air.gdshaderinc"
 global uniform vec4 bounce;
 global uniform vec4 amber_edge;
 uniform bool macaw = false;
@@ -103,4 +104,5 @@ void fragment(){
 	ALBEDO=ink;
 	ROUGHNESS=.88;
 	EMISSION=ink*bounce.rgb*(.091+.13*rim*rim)+vec3(.16,.075,.025)*rim*rim*sunward;
+	EMISSION+=land_air(VERTEX,VIEW,VIEW_MATRIX);
 }

@@ -43,15 +43,23 @@ func setup(kit,c):
 			kit.throw(p+d*.5,.05,kit.dir(p,d*6.,kit.rnd(2.,4.5)),Vector3.ONE*kit.rnd(.06,.15),5.,Color("6b5539"),.0,wait)
 	kit.mark("swept",p,c.dir.angle(),Vector2.ONE*r*2.35,40.,.7,14.,Color.WHITE,1.,.0,1.,wait)
 	# The column, made of the ground it tore up. Wide mouth, dark foot, leans with the wind.
-	kit.task(maxf(.1,3.1-maxf(.0,c.age-.7)),24.,func(t):
+	kit.task(maxf(.1,3.55-maxf(.0,c.age-.7)),38.,func(t):
 		var up=kit.rng.randf()
-		var fade=1.-smoothstep(.72,1.,t)
-		var foot=p+c.dir*.5*sin(t*5.)
-		if up<.30:
-			kit.orbit(kit.at(foot,kit.rnd(.0,.3)),kit.rnd(.30,.55),-kit.rnd(5.2,7.),kit.rnd(3.,4.6),kit.rnd(.45,.85),.55,kit.rnd(1.5,2.3),kit.rnd(1.2,1.7),TAN.darkened(.12*kit.rng.randf()),.80*fade)
+		var fade=1.-smoothstep(.74,1.,t)
+		var foot=p
+		if up<.52:
+			# Body: dust climbs the whole height and opens out with it.
+			kit.orbit(kit.at(foot,kit.rnd(.0,.9)),kit.rnd(.30,.75),-kit.rnd(4.6,6.2),kit.rnd(3.4,5.4),kit.rnd(.35,.8),.8,kit.rnd(2.,3.1),kit.rnd(1.3,1.8),TAN.darkened(.16*kit.rng.randf()),.72*fade)
+		elif up<.80:
+			# Skirt: the cloud of torn earth round the foot.
+			kit.orbit(kit.at(foot,.12),kit.rnd(.8,2.3),-kit.rnd(3.2,4.6),.5,.45,.8,2.4,kit.rnd(.9,1.4),TAN.darkened(.2),.70*fade)
 		else:
-			kit.orbit(kit.at(foot,.12),kit.rnd(.7,1.9),-kit.rnd(3.4,4.8),.45,.6,.7,2.2,kit.rnd(.8,1.3),TAN.darkened(.2),.74*fade)
-		if kit.rng.randf()<.5:
-			var a=kit.rng.randf()*TAU
-			var d=Vector2.from_angle(a)
-			kit.leaf(foot+d*.7,kit.rnd(.2,2.6),kit.dir(foot,-d.orthogonal()*4.4+d*1.2,kit.rnd(1.6,3.8)),kit.rnd(.09,.17),Color(LEAVES[kit.rng.randi()%5]),2.6),wait+.06)
+			var d=Vector2.from_angle(kit.rng.randf()*TAU)
+			var q=foot+d*r*kit.rnd(.6,.95)
+			kit.card(kit.DUST,kit.at(q,.12),kit.dir(q,-d*3.6+d.rotated(PI*.5)*3.4,.1),.3,1.1,.8,TAN,.42*fade,1.,.0,kit.rnd(-.5,.5))
+		# What it carries: clods, splinters and leaves, all the way up.
+		for j in 2:
+			var size=kit.rnd(.05,.13)
+			var wood=kit.rng.randf()<.4
+			kit.whirl(kit.at(foot,.1),kit.rnd(.5,1.5),-kit.rnd(4.2,6.),kit.rnd(1.8,3.6),kit.rnd(.12,.34),Vector3(size,size*.22,size*2.6) if wood else Vector3(size,size*.8,size),kit.rnd(1.4,2.3),Color("5a4329") if wood else Color("6b5539"))
+		if fade>.3:kit.whirl(kit.at(foot,.2),kit.rnd(.7,1.9),-kit.rnd(3.8,5.4),kit.rnd(1.6,3.8),kit.rnd(.15,.4),Vector3(.15,.014,.09)*kit.rnd(.7,1.3),kit.rnd(1.5,2.4),Color(LEAVES[kit.rng.randi()%5])),wait+.04)

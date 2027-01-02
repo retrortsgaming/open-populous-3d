@@ -34,7 +34,7 @@ var contest=false
 
 func _init(game):
 	g=game
-	rival=Rival.new(g)
+	if !g.shared:rival=Rival.new(g)
 
 # Identical light economy on both shores. Unoccupied beacons still
 # help finance a journey, but a lost foothold must be recoverable.
@@ -113,13 +113,13 @@ func resolve(dt):
 	if g.state!="play" or (g.testing and g.mission):return
 	# A test goes on without the rival hearth, but the hearth does fall.
 	if g.testing and g.village.red_health<=.0 and g.village.fall_hearth(1):
-		g.inform("The rival hearth has fallen. No more people will come from it.",5.)
+		g.inform("The enemy hearth has fallen. No more people will come from it.",5.)
 	# Nobody wins or loses a test, but the tides and the rival go on.
 	if g.hp<=0. and !g.testing:
 		victory(1,g.BASE,"Your hearth fell.")
 		return
 	if g.village.red_health<=0. and !g.testing:
-		victory(0,g.RED,"The rival hearth fell.")
+		victory(0,g.RED,"The enemy hearth fell.")
 		return
 	var site=g.gates[mark]
 	occupy(dt)
@@ -133,7 +133,7 @@ func resolve(dt):
 		if held[0]+until>=HOLD-.0001:
 			g.inform("Keep "+site.name+" clear. Save 12 timber for the tide.",3.1)
 		elif held[1]+until>=HOLD-.0001:
-			g.inform("Contest "+site.name+" now to deny the rival a point.",3.1)
+			g.inform("Send people to "+site.name+" now, or the enemy gets a point.",3.1)
 	elif !own_message and held[0]>=HOLD:
 		own_message=true
 		g.mixbus.notice("secured",site.p)
@@ -146,7 +146,7 @@ func turn(site):
 	for side in 2:
 		if held[side]<HOLD-.0001:continue
 		if g.village.wood[side]<PRICE:
-			text0="Short of timber" if !side else "Rivals lacked timber"
+			text0="Short of timber" if !side else "The enemy had no timber"
 			continue
 		last_point=side
 		g.village.wood[side]-=PRICE

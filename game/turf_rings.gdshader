@@ -3,6 +3,7 @@ shader_type spatial;
 // cells. A cell keeps its jitter for ever, reads the live height field, takes its
 // colour from the ground under it and fades by height, never by alpha.
 render_mode cull_disabled, diffuse_burley, specular_disabled;
+#include "res://land_air.gdshaderinc"
 #include "res://grass_color.gdshaderinc"
 #include "res://turf_mix.gdshaderinc"
 global uniform float tide_radius;
@@ -28,6 +29,9 @@ uniform vec2 basin;
 uniform vec3 tint=vec3(1.);
 uniform vec2 sites[20];
 uniform int site_count=0;
+// In a shared match: where the way from each site leads.
+uniform vec2 yards[20];
+uniform bool yard_ways=false;
 uniform float stride=.44;
 uniform int side_count=112;
 uniform vec2 band=vec2(0.,24.);
@@ -70,7 +74,7 @@ void vertex(){
 		growth*=1.-smoothstep(.20,.55,textureLod(lay_map,(m*4.+vec2(512.5,256.5))/vec2(1024.,512.),0.).a);
 		if(growth>.01)for(int i=0;i<site_count;i++){
 			vec2 delta=m-sites[i];
-			vec2 dir=(sites[i].x<0.?villages.xy:villages.zw)-sites[i];
+			vec2 dir=(yard_ways?yards[i]:(sites[i].x<0.?villages.xy:villages.zw))-sites[i];
 			float f=clamp(dot(delta,dir)/max(.01,dot(dir,dir)),0.,1.);
 			growth*=smoothstep(.50,1.05,length(delta-f*dir))*smoothstep(1.15,1.80,length(delta));
 		}
@@ -155,4 +159,5 @@ void fragment(){
 	float shine=(.05+lobe*lobe*(.20+.40*graze))*wrap;
 	EMISSION=pigment*vec3(1.10,1.06,.55)*bounce.rgb*(shine*(.30+.90*crown))*(1.-climate.x)*(1.-.75*climate.w)*(1.-climate.y);
 	ROUGHNESS=.95;
+	EMISSION+=land_air(VERTEX,VIEW,VIEW_MATRIX);
 }

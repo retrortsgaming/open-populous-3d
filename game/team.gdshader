@@ -1,4 +1,5 @@
 shader_type spatial;
+#include "res://land_air.gdshaderinc"
 uniform sampler2D dye: source_color,filter_linear_mipmap_anisotropic;
 uniform bool red=false;
 uniform vec3 banner=vec3(0.);
@@ -98,4 +99,5 @@ void fragment(){
 	}
 	ROUGHNESS=mix(structure?.88:.657+.18*mask,structure?.55:.405+.18*mask,climate.w);
 	SPECULAR=structure?.191:.286-.082*mask;
+	EMISSION+=land_air(VERTEX,VIEW,VIEW_MATRIX);
 }

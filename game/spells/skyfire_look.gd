@@ -14,7 +14,7 @@ func windup(kit,ct):
 	begun=kit.now
 	for j in kit.many(9):
 		var q=c.p+Vector2.from_angle(j*2.4)*(.3+3.4*sqrt(j/9.))
-		kit.card(kit.SOOT,kit.at(q,kit.rnd(8.2,9.6)),kit.dir(q,kit.disc(.3)),1.8,kit.rnd(3.6,5.),c.seconds+kit.rnd(1.8,2.8),Color(.13,.145,.18),.82,1.,.0,kit.rnd(-.1,.1),.0,kit.rng.randf()*c.seconds*.4)
+		kit.card(kit.SOOT,kit.at(q,kit.rnd(9.7,11.2)),kit.dir(q,kit.disc(.3)),1.8,kit.rnd(3.6,5.),c.seconds+kit.rnd(1.8,2.8),Color(.13,.145,.18),.82,1.,.0,kit.rnd(-.1,.1),.0,kit.rng.randf()*c.seconds*.4)
 	kit.task(c.seconds,16.,func(t):
 		var q=c.p+kit.disc(2.4)
 		kit.card(kit.SPARK,kit.at(q,.05),kit.dir(q,kit.disc(.4),1.4+2.*t),.020,.012,.35,Color(1.5,2.2,5.),.4+.5*t,1.2))

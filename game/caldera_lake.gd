@@ -27,11 +27,12 @@ var distant=-1.
 var pulse=.0
 var bursts=0
 var bounces=0
+var flood:ShaderMaterial # the streams of a shared map
 
 func _init(parent):
 	g=parent.g
 	w=g.world
-	place=Transform3D(w.frame(w.VENT),w.up(w.VENT)*(w.R+HEIGHT))
+	place=Transform3D(w.frame(w.VENT),w.up(w.VENT)*(w.R+HEIGHT+w.match_map.get("lift",.0)))
 	events.resize(4)
 	var bed=PlaneMesh.new()
 	bed.size=Vector2(5.36,5.36)
@@ -69,6 +70,57 @@ func _init(parent):
 	spray.material_override=fragments
 	spray.custom_aabb=AABB(Vector3(-5.,-1.,-5.),Vector3(10.,6.,10.))
 	pool.add_child(spray)
+	_streams(parent)
+
+# Molten rock between banks, on the maps that have it (net/shared_maps.gd). The strip
+# follows the round of the planet; where the ground is higher it hides the rim.
+const LEVEL=.21
+func _streams(parent):
+	for s in w.SharedMaps.streams(w.match_map):
+		if flood==null:
+			flood=skin.duplicate()
+			flood.set_shader_parameter("stream",1.)
+		var axis:Vector2=s[0].direction_to(s[1])
+		var length:float=s[0].distance_to(s[1])
+		var middle:Vector2=s[0].lerp(s[1],.5)+axis.orthogonal()*s[3]
+		var seat=Transform3D(w.frame(middle),w.up(middle)*(w.R+LEVEL))
+		var into=seat.affine_inverse()
+		var half:float=s[2]+1.7
+		var rows=ceili((length+2.*half)/.24)
+		var cols=ceili(2.*half/.24)
+		var at=PackedVector3Array()
+		var index=PackedInt32Array()
+		for i in rows+1:
+			var along=lerpf(-half,length+half,float(i)/rows)
+			var bend=s[3]*sin(PI*clampf(along/length,.0,1.))
+			for j in cols+1:
+				var p:Vector2=s[0]+axis*along+axis.orthogonal()*(bend+lerpf(-half,half,float(j)/cols))
+				at.append(into*(w.up(p)*(w.R+LEVEL)))
+				if i<rows and j<cols:
+					var k=i*(cols+1)+j
+					index.append_array([k,k+1,k+cols+1,k+1,k+cols+2,k+cols+1])
+		# Seen from above, whichever way the stream runs.
+		if (at[index[1]]-at[index[0]]).cross(at[index[2]]-at[index[0]]).y>.0:index.reverse()
+		var arrays=[]
+		arrays.resize(Mesh.ARRAY_MAX)
+		arrays[Mesh.ARRAY_VERTEX]=at
+		arrays[Mesh.ARRAY_INDEX]=index
+		var mesh=ArrayMesh.new()
+		mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES,arrays)
+		var node=MeshInstance3D.new()
+		node.name="MoltenStream"
+		node.mesh=mesh
+		node.material_override=flood
+		node.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		node.transform=seat
+		parent.add_child(node)
+		for k in [.2,.8]:
+			var lamp=OmniLight3D.new()
+			lamp.light_color=Color("#ff6322")
+			lamp.light_energy=1.1
+			lamp.omni_range=6.5
+			lamp.position=into*(w.up(s[0].lerp(s[1],k)+axis.orthogonal()*s[3]*sin(PI*k))*(w.R+LEVEL+1.3))
+			node.add_child(lamp)
 
 # Jitter the pop times within disjoint intervals. No stochastic state,
 # no duplicate sound when seeking, loading, or revisiting the volcano.
@@ -173,6 +225,7 @@ func update(t,erupt,state,instant=false):
 	var visible_side=to_eye.dot(place.basis.y)>-3.8
 	var close=visible_side and dist<49. and !cam.is_position_behind(place.origin)
 	var active=close and dist<34.
+	if flood:flood.set_shader_parameter("motion",Vector4(t,erupt,state.x,.0))
 	var continuous=seen and active and t>prior and t-prior<.19 and !instant
 	pool.visible=visible_side
 	spray.visible=active

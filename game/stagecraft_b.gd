@@ -343,11 +343,16 @@ static func seam(c,top:Vector2,to:Vector2,long:float=9.,wide:float=1.7)->ShaderM
 
 # Three lanterns painted on a sail. They are in the cloth itself, so they hang
 # and swell with it, and the light behind the canvas brings them out.
+const Looks=preload("res://looks.gd")
+const Sailcloth=preload("res://sailcloth.gd")
 static var lantern_cloth
 static func weave(from:ShaderMaterial):
 	if lantern_cloth!=null:return
 	lantern_cloth=Shader.new()
-	lantern_cloth.code=from.shader.code.replace("uniform float rich=1.;","uniform float rich=1.;\nuniform float lit=0.;\nuniform float drop=.62;").replace("	vec2 qc=p+","	if(sail>.35&&p.y+.03*sin(p.x*19.)<drop)discard;\n	vec2 qc=p+").replace("+.91*crest,","+.91*crest*(1.-lit),").replace("	EMISSION+=sun_wrap(",LANTERNS+"	EMISSION+=sun_wrap(")
+	# glim: how much light there is behind the paint. Rolled cloth shows no picture.
+	var code=from.shader.code.replace("uniform float rich=1.;","uniform float rich=1.;\nuniform float lit=0.;\nuniform float glim=1.;\nuniform float drop=.62;").replace("+.91*crest,","+.91*crest*(1.-lit),").replace("	EMISSION+=sun_wrap(",LANTERNS+"	EMISSION+=sun_wrap(")
+	if !Looks.on("furled_sails"):code=code.replace("	vec2 qc=p+","	if(sail>.35&&p.y+.03*sin(p.x*19.)<drop)discard;\n	vec2 qc=p+")
+	lantern_cloth.code=code
 
 static func painted(c,b)->Dictionary:
 	var from:ShaderMaterial=b.sheet.material_override
@@ -361,9 +366,11 @@ static func painted(c,b)->Dictionary:
 	return {"mat":m,"boat":b}
 
 const LANTERNS="""	{
+		float shown=lit*(1.-packed);
 		float paper=0.;float flame=0.;float halo=0.;float rib=0.;
 		for(int i=0;i<3;i++){
-			vec2 centre=i==0?vec2(-.325,.215):(i==1?vec2(-.09,.115):vec2(.17,-.015));
+			// Far enough from the mast that it hides none of them from the bow.
+			vec2 centre=i==0?vec2(-.25,.185):(i==1?vec2(-.02,.07):vec2(.21,-.045));
 			vec2 q=(p-centre)/vec2(.074,.098);
 			q.x*=1.+.16*q.y;
 			float r=pow(pow(abs(q.x),2.6)+pow(abs(q.y),2.6),.385);
@@ -375,10 +382,10 @@ const LANTERNS="""	{
 			halo+=exp(-r*r*.42);
 		}
 		vec3 warm=vec3(1.,.36,.06)*(.45+.75*flame)+vec3(.55,.34,.10)*flame*flame;
-		ALBEDO=mix(ALBEDO,vec3(.62,.26,.05),paper*sail*lit);
-		ALBEDO=mix(ALBEDO,vec3(.05,.02,.008),rib*sail*lit);
-		EMISSION*=1.-.9*max(rib,paper)*sail*lit;
-		EMISSION+=sail*lit*(warm*paper*(1.-rib)*.72+vec3(.55,.2,.05)*halo*.34*(1.-paper)*(1.-rib)+c*vec3(1.,.62,.36)*.26*(1.-max(paper,rib)));
+		ALBEDO=mix(ALBEDO,vec3(.62,.26,.05),paper*sail*shown);
+		ALBEDO=mix(ALBEDO,vec3(.05,.02,.008),rib*sail*shown);
+		EMISSION*=1.-.9*max(rib,paper)*sail*shown;
+		EMISSION+=sail*shown*glim*(warm*paper*(1.-rib)*.72+vec3(.55,.2,.05)*halo*.34*(1.-paper)*(1.-rib)+c*vec3(1.,.62,.36)*.26*(1.-max(paper,rib)));
 	}
 """
 
@@ -388,17 +395,69 @@ static func unfurl(c,b,art:Dictionary,secs:float=1.2):
 	var light=c.glow(b,.0,Color("ffb35c"),.75,3.2,.2)
 	cue(c,"sail_drop%d"%(1+c.rng.randi()%3),b,.6)
 	while c.running() and c.t<t0+secs:
-		var k=c.eased("out",(c.t-t0)/secs)
+		var k=(c.t-t0)/secs
 		open_sail(b,art,k)
 		if light:light.energy=.8*k
 		await c.beat
 	open_sail(b,art,1.)
 	if light:light.energy=.8
 
+# k runs evenly from 0 to 1: the ties go, the cloth drops, the wind takes it (canvas.gdshader).
 static func open_sail(b,art,k:float):
+	if Sailcloth.ready(b.sheet):
+		Sailcloth.furl(b.sheet,1.-k)
+		b.sheet.set_instance_shader_parameter("reef",.0)
+		art.mat.set_shader_parameter("lit",1.)
+		art.mat.set_shader_parameter("glim",lerpf(.10,1.,smoothstep(.82,1.,k)))
+		return
+	k=1.-pow(1.-k,2.)
 	b.sheet.set_instance_shader_parameter("reef",1.-k)
 	art.mat.set_shader_parameter("drop",lerpf(.62,-.62,smoothstep(.0,.62,k)))
 	art.mat.set_shader_parameter("lit",smoothstep(.5,1.,k))
+
+# Somebody on the middle seat with both hands on the line that holds the roll up.
+static func at_the_line(c,b,who)->Dictionary:
+	if !Sailcloth.ready(b.sheet):return {}
+	var grow:float=b.span/1.94
+	var tie:Vector2=Sailcloth.HEAD.lerp(Sailcloth.CLEW,Sailcloth.TIES[2])
+	var top:Vector3=b.hull.transform*b.sheet.transform*Vector3(tie.x,tie.y-.07,.0)
+	# The hands only know how far the line is pulled: were they to know the whole row,
+	# it would hold them and they it, and neither ever goes away.
+	var haul={"pull":.0,"slip":.0}
+	var hold=Vector3(who.seat.x-.05*grow,.45*grow,.085*grow)
+	var down=(hold-top).normalized()
+	var line=S.part(b.node,S.rod(.0065*grow,.0065*grow,1.,5),S.paint(Color(.46,.33,.19),.9),Vector3.ZERO)
+	var node=b.node
+	var place=func(up:float):return node.transform*(hold+down*(haul.pull*.11*grow-up*grow))
+	who.reach(func():return place.call(.0),func():return place.call(.055),.01)
+	var row={"haul":haul,"who":who,"line":line,"top":top,"hold":hold,"down":down,"grow":grow}
+	lay_line(row)
+	return row
+
+static func lay_line(row:Dictionary):
+	var foot:Vector3=row.hold+row.down*(.09+row.haul.pull*.11)*row.grow
+	foot=foot.lerp(row.top,row.haul.slip)
+	var way:Vector3=foot-row.top
+	row.line.visible=way.length()>.02
+	if !row.line.visible:return
+	var y=-way.normalized()
+	var x=y.cross(Vector3.BACK).normalized()
+	row.line.transform=Transform3D(Basis(x,y*way.length(),x.cross(y)),(foot+row.top)*.5)
+
+# A pull, and it runs out of the hands and up.
+static func slip_line(c,row:Dictionary):
+	if row.is_empty():return
+	var t0=c.t
+	while c.running() and c.t<t0+.75 and is_instance_valid(row.line):
+		row.haul.pull=smoothstep(.0,.22,c.t-t0)
+		row.haul.slip=smoothstep(.20,.75,c.t-t0)
+		if c.t>t0+.3 and !row.has("free"):
+			row.free=true
+			row.who.let_go(.5)
+		lay_line(row)
+		await c.beat
+	row.who.let_go(.3)
+	if is_instance_valid(row.line):row.line.visible=false
 
 # The drum that never stops.
 const TOM=.80
@@ -743,7 +802,7 @@ static func spear(c,a,long:float=1.05):
 		o.transform=xf)
 	return o
 
-# The cloth is stowed: mast, boom and hull only. For close scenes in a boat.
+# The cloth is stowed: rolled up and tied, out of the way. For close scenes in a boat.
 static var bare_cloth
 static func shear(from:ShaderMaterial):
 	if bare_cloth!=null:return
@@ -769,6 +828,9 @@ static func warm(c):
 		m.material_override=coat
 
 static func strike(c,b):
+	if Sailcloth.ready(b.sheet):
+		Sailcloth.show(b.sheet,.0)
+		return
 	var from:ShaderMaterial=b.sheet.material_override
 	shear(from)
 	var m:ShaderMaterial=from.duplicate()

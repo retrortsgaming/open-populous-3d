@@ -113,7 +113,7 @@ static func story(row,id,span):
 	if !(row.get("sub") is Array) or row.sub.size()>8:return bad(16)
 	for key in row.sub:
 		if !text(key):return bad(17)
-	if !(row.get("aux") is Dictionary) or row.aux.size()>48:return bad(18)
+	if !(row.get("aux") is Dictionary) or row.aux.size()>64:return bad(18)
 	for key in row.aux:
 		if !text(key) or !Fields.integer(row.aux[key],0,MAX_TICK):return bad(19)
 	return ids(row.get("small"),8) and valid_memory(row.get("memory"))

@@ -3,6 +3,7 @@ extends Node3D
 # These joints and the splinters they shed are entirely visual. No rigid
 # bodies, contact readbacks or view-dependent RNG enter the simulation.
 const LIMIT=52
+const MASKS=8
 const LEAN=0
 const SPLIT=1
 const BURST=2
@@ -24,6 +25,7 @@ var w
 var bits
 var batches={}
 var trunks=[]
+var seats={} # material -> [where each of its trees stood, to be told]
 var stats={"moved":0,"lean":0,"split":0,"burst":0,"land":0,"wet":0,"rerouted":0,"full":0,"max":0}
 var changed=false
 var creak=.0
@@ -49,8 +51,13 @@ func batch(mesh,mat,slot=0):
 	obj.multimesh=mm
 	obj.material_override=mat
 	obj.set_instance_shader_parameter("fallen_tree",true)
+	obj.set_instance_shader_parameter("fallen_base",LIMIT+slot-1 if slot else 0)
 	add_child(obj)
-	var b={"mm":mm,"used":0,"node":obj,"slot":slot,"owner":0}
+	if !seats.has(mat):
+		var none=PackedVector3Array()
+		none.resize(LIMIT+MASKS)
+		seats[mat]=[none,true]
+	var b={"mat":mat,"mm":mm,"used":0,"node":obj,"slot":slot,"owner":0}
 	batches[key]=b
 	return b
 
@@ -99,7 +106,7 @@ func choose(p:Vector2,dir:Vector2,reach:float,sign0:float):
 	return best
 
 func _mask(mesh,mat,id):
-	for slot in range(1,9):
+	for slot in range(1,MASKS+1):
 		var pending=batch(mesh,mat,slot)
 		if pending.owner==0:
 			pending.owner=id+1
@@ -150,7 +157,7 @@ func begin(p:Vector2,kind:String,scale0:float,yaw:float,v:Vector2,cause:String,s
 	var wind=cause in ["gale","tempest","tornado"]
 	var burst=.37 if shock else .213 if burn else .096 if wash else .165 if wind else .13
 	if cause=="harvest":burst=.036
-	elif cause=="undertow":burst=.0
+	elif cause in ["undertow","flatten"]:burst=.0
 	var roll=rr.randf()
 	var style=BURST if burst>.0 and roll<burst+.048*push else SPLIT if roll<burst+.35 else LEAN
 	var bounds=src.mesh.get_aabb()
@@ -194,6 +201,8 @@ func begin(p:Vector2,kind:String,scale0:float,yaw:float,v:Vector2,cause:String,s
 		"contacts":0,"sleep":false,"wet":false,"hit":false,"await_water":false,"break_at":rr.randf_range(.105,.251),
 		"hold":rr.randf_range(2.95,4.65),"rest":.0,"age_at_land":.0,"dy":.0,"prev_y":.0,"lift":.0,"root_water":.0,
 		"phase":rr.randf_range(.0,TAU),"rev":w.revision}
+	# On ground that was flattened the trunks are soon out of the way.
+	if cause=="flatten":state.hold*=.22
 	state.stem=clampf((base*Vector3(0.,state.hinge,.0)-origin).dot(up),.053*reach,.944*reach)
 	state.arms=support_arms(state) if style!=BURST else []
 	find_support(state)
@@ -402,6 +411,11 @@ func render(alpha:float):
 		b.used+=1
 		var m=b.mm
 		m.set_instance_transform(index,pose)
+		var row=seats[b.mat]
+		var place=LIMIT+b.slot-1 if b.slot else index
+		if row[0][place]!=t.base.origin:
+			row[0][place]=t.base.origin
+			row[1]=true
 		m.set_instance_custom_data(index,Color(t.facing,lerpf(t.last_pressure,t.pressure,alpha),bend,t.hinge))
 		var tint=t.tint
 		if t.kind=="tree":
@@ -415,4 +429,8 @@ func render(alpha:float):
 		m.set_instance_color(index,tint)
 	for b in batches.values():
 		if b.mm.visible_instance_count!=b.used:b.mm.visible_instance_count=b.used
+	for mat in seats:
+		if seats[mat][1]:
+			seats[mat][1]=false
+			mat.set_shader_parameter("fallen_seats",seats[mat][0])
 	changed=!trunks.is_empty()

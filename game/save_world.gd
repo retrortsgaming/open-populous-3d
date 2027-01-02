@@ -84,6 +84,7 @@ func image_bytes(w,rows=null):
 	saved.sizes=rows.sizes
 	saved.cleared=rows.cleared
 	saved.near=rows.near
+	saved.clearings=w.clearings.duplicate(true)
 	# These hills already carry the level plots. Older saves have no such line.
 	saved.level=true
 	return saved
@@ -95,18 +96,22 @@ func surface(w,data):
 		data.heights=w.heights.get_data()
 	w.restore_trail(data)
 	w.chart.set_data(240,176,false,Image.FORMAT_RGB8,data.chart)
-	w.tex.update(w.heights)
+	w.shown()
 	w.trail_tex.update(w.trail)
 	w.map_tex.update(w.chart)
 	w.dirty=false
 	w.rng.state=data.rng
 	w.close_props.clear()
+	w.stop_sinking()
+	# Saves from before Flatten Land cleared trees have no such line.
+	w.clearings=data.get("clearings",[]).duplicate(true)
 	for i in w.props.size():
 		var prop=w.props[i]
 		prop.size=data.sizes[i]
 		prop.cleared=bool(data.cleared[i])
 		if data.near.has(prop.p):w.close_props.append(prop)
 		w.position_prop(prop)
+	if w.groves:w.groves.reclear()
 
 func nav(w,data):
 	# Derive walkability from the exact image, including mixed old and new
@@ -217,10 +222,12 @@ func village(v):
 	data.needs=[[],[]]
 	for side in 2:
 		for s in v.needs[side]:data.needs[side].append(s.id)
+	data.own_told=v.own_told.duplicate()
 	return data
 
 func settlement(v,data):
 	put(v,data,CAMPS)
+	if data.get("own_told") is Array and data.own_told.size()==v.own_told.size():v.own_told=data.own_told.map(func(x):return x is bool and x)
 	v.groves=data.groves
 	v.buckets.clear()
 	for lot in v.groves:v.buckets[lot.i]=lot

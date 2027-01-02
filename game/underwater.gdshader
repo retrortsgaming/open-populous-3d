@@ -27,7 +27,7 @@ void vertex(){
 	vec3 u=normalize(w);
 	vec2 ll=vec2(atan(u.x,u.z),-asin(clamp(u.y,-1.,1.)));
 	bed=textureLod(field,ll*tide_radius/vec2(256.,128.)+.5+.5/vec2(512.,256.),0.).r;
-	surface=tide_radius+tide_field(u,bed).x;
+	surface=tide_radius+swell(u,bed);
 	// Water lifts what lies in it and lets it sway. Both grow evenly with the
 	// depth, so a post stays in one piece where it meets the surface.
 	float y=length(w)-surface;

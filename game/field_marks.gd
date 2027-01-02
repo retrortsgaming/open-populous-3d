@@ -37,7 +37,7 @@ func gauge(r,v,tone):
 func building(r,v,team,flash=false):
 	gauge(r,v,Color.WHITE if flash else health(v))
 	flat(Rect2(r.position.x-5.,r.position.y-1.,5.,r.size.y+2.),Color(.04,.06,.07,.9))
-	flat(Rect2(r.position.x-4.,r.position.y,3.,r.size.y),C.RIVAL if team==1 else (C.LIGHTBLUE if team==0 else C.HONEY))
+	flat(Rect2(r.position.x-4.,r.position.y,3.,r.size.y),h.tribe_ink(team) if h.game.shared and team>=0 else (C.RIVAL if team==1 else (C.LIGHTBLUE if team==0 else C.HONEY)))
 func tag(r,alpha=1.):
 	C.sheet(h.brush,r,"slate",0,Color(1,1,1,.92*alpha),.7)
 # A bar that faded out draws nothing. Answered before the bar is projected,

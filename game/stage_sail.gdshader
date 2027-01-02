@@ -1,5 +1,6 @@
 shader_type spatial;
 render_mode cull_disabled,diffuse_burley,specular_disabled;
+#include "res://land_air.gdshaderinc"
 // Two brothers' old sail, cut down and sewn. x runs from the pole to the
 // loose end, y from the top to the hem. wind 0 hangs in folds, 1 flies.
 uniform vec2 size=vec2(3.,1.35);
@@ -54,4 +55,5 @@ void fragment(){
 	EMISSION=mix(col*1.8,col*.34,sewn)*sun;
 	BACKLIGHT=col*.5;
 	if(hid>.05)discard;
+	EMISSION+=land_air(VERTEX,VIEW,VIEW_MATRIX);
 }

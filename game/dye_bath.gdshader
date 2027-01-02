@@ -1,5 +1,6 @@
 shader_type spatial;
 render_mode diffuse_burley;
+#include "res://land_air.gdshaderinc"
 // Dye standing in a vat: rings from the paddle, a wet sheen that takes the
 // colour of the sky, a dark rim where it is deep in the shade of the staves and
 // a little froth. UV is the round bath, UV2.x says which dye.
@@ -56,4 +57,5 @@ void fragment(){
 	float glance=pow(1.-clamp(dot(n,VIEW),.0,1.),3.);
 	float glint=pow(max(.0,dot(reflect(-VIEW,n),normalize(amber_edge.xyz+vec3(.0001)))),70.)*step(.01,length(amber_edge.xyz));
 	EMISSION=c*bounce.rgb*.12+bounce.rgb*vec3(.55,.66,.80)*(.05+.42*glance)*(1.-.6*rim)*(1.-.5*ice)+sun_color.rgb*glint*.55*(1.-rim);
+	EMISSION+=land_air(VERTEX,VIEW,VIEW_MATRIX);
 }

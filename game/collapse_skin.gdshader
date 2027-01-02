@@ -1,4 +1,5 @@
 shader_type spatial;
+#include "res://land_air.gdshaderinc"
 // Artist meshes remain one draw while UV2 assigns each rigid region to
 // its pivot. Match the dye and reed treatments of team and landscape.
 global uniform vec4 bounce;
@@ -286,4 +287,5 @@ void fragment(){
 	float scatter=shoulder*shoulder*(.72+.28*shoulder)+.096;
 	EMISSION+=(.013+ALBEDO*.184)*bounce.rgb*scatter;
 	EMISSION+=sun_wrap(NORMAL,VIEW,ALBEDO,amber_edge,linen,scatter_scale);
+	EMISSION+=land_air(VERTEX,VIEW,VIEW_MATRIX);
 }

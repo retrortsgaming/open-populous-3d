@@ -1,3 +1,4 @@
+#include "res://land_air.gdshaderinc"
 uniform vec4 climate;
 global uniform vec4 bounce;
 global uniform vec4 amber_edge;
@@ -23,7 +24,8 @@ void fragment(){
 	float grain=fibre(p*vec2(61.,6.));
 	float wear=fibre(p*48.);
 #ifdef FOREGROUND
-	ALPHA=state.a;
+	// Still solid while it fades, so the near blur of the lens sees it.
+	if(fract(52.982*fract(dot(floor(FRAGCOORD.xy),vec2(.06711056,.00583715))))>state.a)discard;
 #else
 	if(state.a<.999 && hash2(floor(p*87.))>state.a){discard;}
 #endif
@@ -110,4 +112,5 @@ void fragment(){
 	float sunward=max(0.,dot(NORMAL,amber_edge.xyz)+amber_edge.w);
 	EMISSION+=vec3(.103,.047,.012)*(shoulder*shoulder*sunward);
 	SPECULAR=.13+.17*wet+.14*metal;
+	EMISSION+=land_air(VERTEX,VIEW,VIEW_MATRIX);
 }

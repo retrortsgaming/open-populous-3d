@@ -64,10 +64,16 @@ const ROWS=[
 	# A dye house a player builds in the middle of a match.
 	[preload("res://dye_cloth.gdshader"),SHELL,ONE],
 	[preload("res://dye_bath.gdshader"),SHELL,ONE],
+	# The first lodge that is expanded, and the washing of a new house.
+	[preload("res://house_cloth.gdshader"),FORK,ONE],
 ]
 # Only for looks that are switched on. The other spells of the book warm
 # themselves (warm() in spells/b_stage.gd).
 const LOOKS=[
+	["gale",preload("res://spells/gale_funnel.gdshader"),CARD,ONE],
+	["gale",preload("res://spells/gale_shadow.gdshader"),LEAF,ONE],
+	["gale",preload("res://spells/gale_lens.gdshader"),LEAF,ONE],
+	["gale",preload("res://spells/gale_bits.gdshader"),HERB,BOTH],
 	["bloom",preload("res://spells/plants.gdshader"),HERB,BOTH],
 	["ward",preload("res://spells/shell.gdshader"),CARD,ONE],
 	["skyfire",preload("res://spells/bolt.gdshader"),FORK,ONE],

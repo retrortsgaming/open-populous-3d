@@ -178,9 +178,8 @@ static func run(c):
 	c.focus(null,0,.03)
 	await c.cam(M.line(c,K.go(c,start,back1,7.6),2.3,K.go(c,start,to_doors,1.4),.8,{"fov":35}),M.line(c,M.off(c,start,K.left(back1),1.8,back1,9.2),4.,K.go(c,start,to_doors,3.4),1.,{"fov":36}),8.,"soft")
 
-# The flag on the wall of a grown house is a row of sticks (annex in craft.gd), and
-# against the sky its edge is a staircase. Without it, and without its pole, as long
-# as the scene lasts. The wall and its posts stay.
+# No flag and no pole beside a grown house (annex in craft.gd) as long as the scene
+# lasts. The wall and its posts stay.
 static func no_yard_flags(c):
 	var was=[]
 	for v in c.g.village.visuals.values():
@@ -202,10 +201,13 @@ static func no_yard_flags(c):
 			made.surface_set_material(made.get_surface_count()-1,o.mesh.surface_get_material(i))
 		was.append([o,o.mesh])
 		o.mesh=made
+		if o.has_node("Flag"):o.get_node("Flag").visible=false
 	if OS.get_cmdline_user_args().has("--test-run"):print("STAGE flags taken down ",was.size())
 	S.node(c,Transform3D.IDENTITY).tree_exiting.connect(func():
 		for q in was:
-			if is_instance_valid(q[0]):q[0].mesh=q[1])
+			if is_instance_valid(q[0]):
+				q[0].mesh=q[1]
+				if q[0].has_node("Flag"):q[0].get_node("Flag").visible=true)
 
 # No drop falls and no rain is heard until the scene is over.
 static func dry(c):

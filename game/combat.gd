@@ -5,10 +5,10 @@ extends RefCounted
 # "slinger" is the existing stable recruitment ID in saves and receipts.
 const FLANKS=[0,1,-1,2,-2,3,-3,4]
 const POSTS=[0,1,-1,2,-2,3,-3,4,-4,5,-5,6,-6,7,-7,8]
-const REACH={"guardian":.348,"slinger":6.2,"mender":4.65,"navigator":5.1}
-const HITS={"guardian":18.,"slinger":13.,"mender":15.,"navigator":23.}
-const DELAY={"guardian":1.46,"slinger":1.94,"mender":2.93,"navigator":1.28}
-const HEALTH={"guardian":92.,"slinger":58.,"mender":64.,"navigator":190.,"hand":48.,"echo":42.,"turncoat":44.}
+const REACH={"guardian":.348,"slinger":6.2,"mender":4.65,"navigator":5.1,"mage":6.9}
+const HITS={"guardian":18.,"slinger":13.,"mender":15.,"navigator":23.,"mage":96.}
+const DELAY={"guardian":1.46,"slinger":1.94,"mender":2.93,"navigator":1.28,"mage":5.}
+const HEALTH={"guardian":92.,"slinger":58.,"mender":64.,"navigator":190.,"hand":48.,"echo":42.,"turncoat":44.,"mage":84.}
 const UnitMotion=preload("res://unit_motion.gd")
 var equipment=UnitMotion.new()
 var g
@@ -54,6 +54,9 @@ func _init(game):
 	arrows=preload("res://trajectory.gd").new(game)
 	watch=preload("res://tower.gd").new(game,arrows)
 	hearth={"id":1,"team":0,"p":g.BASE,"r":.75,"kind":"hearth"}
+	kin=g.tribes.side
+
+var kin:Array # the alliance of every row: friends have the same number here
 
 
 const Reaction=preload("res://unit_impact.gd")
@@ -63,7 +66,7 @@ const People=preload("res://people.gd")
 # saves independent of a regiment's colours. A change of allegiance can
 # still restore the normal side through skin() and recolor().
 func front(u,color_id:int):
-	if u.hero or u.role=="echo" or u.team not in [0,1]:return
+	if u.hero or u.role=="echo" or u.team not in [0,1] or g.shared:return
 	var palette=color_id if color_id==u.team+2 else u.team
 	var kind=People.key(u)
 	var key=kind+str(palette)
@@ -145,6 +148,9 @@ func flinch(u,amount,velocity=Vector2.ZERO,cause="impact"):
 # Where teeth close on this body, on the side that looks to `from`: 0 waist,
 # 1 chest, 2 thigh. While it is dragged and shaken the point goes with it.
 func bite_mark(u,from:Vector3,part:int,id=0,held=false):
+	if u.get("ragdoll",false):
+		var hold=g.bodies.lying(u.id,from)
+		if hold:return hold[1]
 	var driver=motion(u) if usable(u,true) else null
 	if driver and g.cam.position.distance_squared_to(from)<900.:
 		if g.crowd:g.crowd.wake(u)
@@ -281,6 +287,12 @@ func stats(u):
 	u.last_locked=u.p
 	rest_library(u)
 	equipment.register(u,g.craft.solve)
+	if u.role=="mage":
+		u.hp=HEALTH.mage
+		u.max=u.hp
+		u.cd=.0
+		preload("res://mage_body.gd").dress(g,u)
+		g.mage.born(u)
 	idle(u,.0,true)
 
 func restore_unit(u):
@@ -293,6 +305,7 @@ func restore_unit(u):
 
 func stop_attack(u):
 	if u.delay>.0 or u.cast>.0:
+		if u.role=="mage":g.mage.broken(u)
 		interrupted+=1
 		u.delay=.0
 		u.target=-1
@@ -318,7 +331,7 @@ func unpin(u):
 func reach(u):
 	if u.get("ship",0) and g.fleet:
 		var c=g.fleet.get_craft(u.ship)
-		return g.fleet.basket.reach_of(c) if c and u.role=="slinger" else .0
+		return g.fleet.basket.reach_of(c,u) if c and (u.role=="slinger" or u.role=="mage") else .0
 	return 3.65 if !g.expedition and u.role=="guardian" else REACH.get(u.role,.0)
 
 func usable(u,can_cancel=false):
@@ -369,7 +382,7 @@ func grid_foe(list:Array,p:Vector2,team:int,raid:bool,range2:float)->int:
 				var d:=p.distance_squared_to(crowd[i])
 				if d>range2:continue
 				var o:Dictionary=list[i]
-				if team==o.team or o.ship or o.garrison or o.home_phase or o.hp<=.0 or o.drown>.0 or o.untouchable:continue
+				if kin[team]==kin[o.team] or o.ship or o.garrison or o.home_phase or o.hp<=.0 or o.drown>.0 or o.untouchable:continue
 				if o.veil and d>2.1025:continue
 				if o.role=="mender":d*=.77
 				elif o.role=="hand" and !raid:d*=1.43
@@ -386,6 +399,7 @@ func grid_foe(list:Array,p:Vector2,team:int,raid:bool,range2:float)->int:
 
 func monitor_find_unit(u):
 	if u.role=="hand" or u.role=="echo" or u.role=="turncoat":return 0
+	if u.role=="mage":return g.mage.find(u)
 	var mend=u.role=="mender"
 	if army and in_step and !mend:return army.find(u)
 	var best=0
@@ -401,7 +415,7 @@ func monitor_find_unit(u):
 		return grid_foe(g.units,p,team,u.raid,range2)
 	for o in g.units:
 		var d:=p.distance_squared_to(o.p)
-		if d>range2 or (team==o.team)!=mend:continue
+		if d>range2 or (kin[team]==kin[o.team])!=mend:continue
 		if o.ship or o.garrison or o.get("home_phase",0) or o.hp<=0 or o.get("drown",.0)>.0:continue
 		if mend:
 			if o.id==u.id or o.role=="echo" or o.max-o.hp<3.5:continue
@@ -443,7 +457,7 @@ func resolve(kind,id):
 		"craft":
 			if !g.fleet:return null
 			return g.fleet.get_craft(id)
-		"hearth":return hearth if g.hp>.0 else null
+		"hearth":return hearth if g.hp>.0 and !g.shared else null
 		"basin":
 			if id>g.basin.troops.size():return null
 			return g.basin.troops[id-1]
@@ -452,10 +466,10 @@ func resolve(kind,id):
 
 func lock(u,kind,id):
 	var mark=resolve(kind,id)
-	if !mark or mark.team==u.team or !fighter(u,!u.team):return false
+	if !mark or kin[mark.team]==kin[u.team] or !fighter(u,g.tribes.led(u.team)):return false
 	if kind=="unit" and (mark.untouchable or (mark.veil and mark.p.distance_squared_to(u.p)>2.1025)):return false
 	if kind=="craft" and u.attack_style=="guardian" and mark.air and mark.alt>w.altitude(u.p)+.783:return false
-	if !u.team and g.get("waypoints"):g.waypoints.cancel(u)
+	if g.tribes.led(u.team) and g.get("waypoints"):g.waypoints.cancel(u)
 	if u.pin==id and u.pin_type==kind:return true
 	if u.delay>.0 and (u.target!=id or u.action_type!=kind):stop_attack(u)
 	unpin(u)
@@ -499,6 +513,7 @@ func direct_wolf(screen:Vector2):
 	if g.chosen.is_empty():return false
 	var wolf=wolf_at(screen)
 	if !wolf:return false
+	if g.orders.hold("attack_wolf",null,"",false,wolf.id):return true
 	if g.get("journal_hook"):g.trace_intent("attack_wolf",null,"",false,wolf.id)
 	return attack_wolf(wolf.id)
 
@@ -517,7 +532,7 @@ func defend_or_ordered(u,wolf):
 
 func direct(kind,foe):
 	if kind=="site" and protected_hearth(foe):
-		g.mission.deflect()
+		g.mission.deflect(foe)
 		return true
 	var count=0
 	var helpers=[]
@@ -553,7 +568,7 @@ func pick(u):
 func monitor_pick(u):
 	if u.pin:
 		var marked=resolve(u.pin_type,u.pin)
-		if marked and marked.team!=u.team and (u.pin_type!="unit" or (!marked.untouchable and (!marked.veil or marked.p.distance_squared_to(u.p)<=2.1025))):
+		if marked and kin[marked.team]!=kin[u.team] and (u.pin_type!="unit" or (!marked.untouchable and (!marked.veil or marked.p.distance_squared_to(u.p)<=2.1025))):
 			u.foe_type=u.pin_type
 			u.foe=u.pin
 			return
@@ -579,7 +594,7 @@ func pick_other(u):
 			u.foe_type="wolf"
 			u.foe=wolf.id
 			return
-	var lookout=watch.near(u.p,1-u.team,limit-.083)
+	var lookout=watch.near(u.p,u.team,limit-.083)
 	if lookout:
 		u.foe_type="tower"
 		u.foe=lookout.id
@@ -599,7 +614,7 @@ func pick_other(u):
 	var team:int=u.team
 	for s in v.sites:
 		var d:float=pos.distance_to(s.p)-s.r
-		if d>limit or s.team==team or s.state=="ruin":continue
+		if d>limit or kin[s.team]==kin[team] or s.state=="ruin":continue
 		if s.kind=="lookout" and s.state=="ready":continue
 		if v.health(s)<=0 or protected_hearth(s):continue
 		u.foe_type="site"
@@ -713,7 +728,7 @@ func monitor_approach(u,mark,kind):
 	if route:
 		u.broken=0
 		return
-	if u.pin and !u.team:g.inform("No route to that target. Raise a crossing.",1.8)
+	if u.pin and g.tribes.led(u.team):g.tribes.tell(u.team,"No route to that target. Raise a crossing.",1.8)
 	u.pin=0
 	u.foe=0
 	u.timer=1.23
@@ -738,9 +753,11 @@ func monitor_targets(u:Dictionary,dt:float):
 	elif !usable(u):return null
 	u.timer-=dt
 	u.chase-=dt
+	# The flame in his hand is thrown where he aimed, whoever has fallen meanwhile.
+	if u.role=="mage" and u.delay>.0:return resolve(u.action_type,u.target)
 	if u.delay>.0 and u.target>0:
 		var current=resolve(u.action_type,u.target)
-		if current and (current.team==u.team)==(u.role=="mender") and (u.action_type!="wolf" or defend_or_ordered(u,current)):
+		if current and (kin[current.team]==kin[u.team])==(u.role=="mender") and (u.action_type!="wolf" or defend_or_ordered(u,current)):
 			return current
 		stop_attack(u)
 	if u.timer<=.0:
@@ -761,7 +778,7 @@ func target_mark(u:Dictionary):
 			u.timer=.0
 			disengage(u)
 		return null
-	if mark==null or (mark.team==u.team)!=(u.role=="mender") or (u.foe_type=="unit" and mark.team!=u.team and mark.untouchable):
+	if mark==null or (kin[mark.team]==kin[u.team])!=(u.role=="mender") or (u.foe_type=="unit" and kin[mark.team]!=kin[u.team] and mark.untouchable):
 		disengage(u)
 		return null
 	var here:Vector2=u.p
@@ -769,7 +786,7 @@ func target_mark(u:Dictionary):
 	var dist:=here.distance_to(there)
 	if dist>1.45:
 		if u.veil and u.role!="mender":return null
-		if u.foe_type=="unit" and mark.team!=u.team and mark.veil:return null
+		if u.foe_type=="unit" and kin[mark.team]!=kin[u.team] and mark.veil:return null
 	if u.auto_chase and !u.pin and (there.distance_to(u.leash)>5.75 or here.distance_to(u.leash)>6.):
 		u.foe=0
 		u.timer=1.2
@@ -792,6 +809,9 @@ func start(u,mark):
 func monitor_start(u,mark):
 	if !mark or u.delay>.0 or u.cd>.0:return
 	if u.role!="mender":g.mixbus.battle(u,u.p)
+	if u.role=="mage":
+		g.mage.start(u,mark)
+		return
 	var mode=u.attack_style
 	u.cd=DELAY[u.role] if g.expedition else (1.28 if u.hero else 1.62)
 	u.time=HITS[u.role] if g.expedition else (23. if u.hero else (10. if u.team==1 else 12.))
@@ -858,11 +878,14 @@ func knuckle_fx(u):
 	return w.spot(u.p,.012)+pose*(g.craft.solve.knuckles[u.punch_step]*.299)
 
 func monitor_strike(u):
+	if u.role=="mage":
+		g.mage.strike(u)
+		return
 	if u.attack_style=="archer":u.grip.release_arrow()
 	var kind=u.action_type
 	var o=resolve(kind,u.target)
 	u.target=-1
-	if o==null or !usable(u) or u.order or u.stun>.0 or (u.team==o.team)!=(u.role=="mender"):
+	if o==null or !usable(u) or u.order or u.stun>.0 or (kin[u.team]==kin[o.team])!=(u.role=="mender"):
 		interrupted+=1
 		return
 	# The contact tick can precede targets() on the same step. Check
@@ -1051,6 +1074,8 @@ func enlist():
 	army=ClassDB.instantiate("ArmyKernel")
 	w.quick=null
 	if army and !army.bind(self,g,w,g.mixbus,w.nav,float(w.R),bool(g.expedition),float(reach({"role":"guardian"})),float(REACH.slinger)):army=null
+	if army and army.has_method("sides"):army.sides(kin[0],kin[1],kin[2],kin[3],g.shared)
+	elif g.shared:army=null
 	w.army=army
 
 func kernel_advance(dt:float):
@@ -1076,7 +1101,7 @@ func kernel_advance(dt:float):
 
 func kernel_step(u,dt):g.step_unit(u,dt)
 func kernel_shore(u,dt,ground):ashore(u,dt,ground)
-func kernel_route(u):g.order(u,u.goal,u.order)
+func kernel_route(u):g.reroute(u)
 func kernel_run(u,previous,dt):travel_pose(u,true,false,previous,dt)
 func kernel_steer(u,bias,dt):
 	var driver=motion(u)
@@ -1179,7 +1204,7 @@ func pass_step(u,step:Vector2,travel:float)->Vector2:
 			var away=offset.normalized() if offset.length_squared()>.0001 else across
 			var around=other.p+away*(clear+.112)
 			var next_point:Vector2=u.route[u.index+1]
-			if !clear_pass(here,around) or !clear_pass(around,next_point):continue
+			if !clear_pass(here,around) or !clear_pass(around,next_point) or !keeps_dry(here,around):continue
 			u.route[u.index]=around
 			step=around
 			v=step-here
@@ -1195,8 +1220,17 @@ func pass_step(u,step:Vector2,travel:float)->Vector2:
 	if absf(give)<.008:return straight
 	var dir=(ahead+across*give).normalized()
 	var goal=here+dir*travel
-	if w.passable(goal) and w.passable(here+dir*minf(.19,v.length())):return goal
+	if w.passable(goal) and w.passable(here+dir*minf(.19,v.length())) and keeps_dry(here,goal):return goal
 	return straight
+
+# An open cell of the navigation grid can have a corner under water, deep enough
+# to drown in. Where people make room for each other in a shared match, nobody
+# steps from the beach into the sea; out of the water is always allowed.
+# native/ArmyKernel.cpp keepsDry is the same rule.
+func keeps_dry(from:Vector2,to:Vector2)->bool:
+	if !g.shared:return true
+	var low:float=w.altitude(to)
+	return low>=-.016 or low>=w.altitude(from)
 
 func separate(u:Dictionary,dt:float):
 	# Shoulder to shoulder at the bar of a prison (prison.gd).
@@ -1208,7 +1242,7 @@ func separate(u:Dictionary,dt:float):
 	# takes their own avoidance step even against a rival.
 	# Keep the navigator's feet at the cast origin while her friends
 	# pass. A hostile hit and all airborne motion retain their force.
-	var planted=u.get("hero",false) and !u.team and u.get("spell_left",.0)>.0
+	var planted=u.get("hero",false) and g.tribes.led(u.team) and u.get("spell_left",.0)>.0
 	var anchored=planted or u.get("role","")=="hand" and u.swing>.0 and u.index>=u.route.size() and p.distance_squared_to(u.work_p)<.0025 and u.task in ["repair","build","wood"]
 	var list:Array=g.units
 	if army and in_step:push=army.press(u,bool(anchored))
@@ -1218,7 +1252,7 @@ func separate(u:Dictionary,dt:float):
 		for i:int in (close_indices(p) if indexed else crowd.size()):
 			if p.distance_squared_to(crowd[i])>=.48:continue
 			var other:Dictionary=list[i]
-			if other.id==u.id or other.ship or other.garrison or other.moving or other.ragdoll or other.hp<=.0 or (anchored and other.team==u.team):continue
+			if other.id==u.id or other.ship or other.garrison or other.moving or other.ragdoll or other.hp<=.0 or (anchored and kin[other.team]==kin[u.team]):continue
 			var sep:Vector2=p-other.p
 			var space:float=separation(u,other)
 			if sep.length_squared()<space*space:push+=sep.normalized()*(space-sep.length())
@@ -1226,12 +1260,12 @@ func separate(u:Dictionary,dt:float):
 		for other in list:
 			var sep:Vector2=p-other.p
 			if sep.length_squared()>=.48:continue
-			if other.id==u.id or other.ship or other.garrison or other.moving or other.ragdoll or other.hp<=.0 or (anchored and other.team==u.team):continue
+			if other.id==u.id or other.ship or other.garrison or other.moving or other.ragdoll or other.hp<=.0 or (anchored and kin[other.team]==kin[u.team]):continue
 			var space:float=separation(u,other)
 			if sep.length_squared()<space*space:push+=sep.normalized()*(space-sep.length())
 	if push!=Vector2.ZERO:
 		var nxt:Vector2=p+push*dt*4.
-		if w.passable(nxt):
+		if w.passable(nxt) and keeps_dry(p,nxt):
 			u.p=nxt
 			if (nxt-p).length_squared()>dt*dt*.009 and !u.ragdoll and u.stun<=.0:
 				var driver=motion(u)
@@ -1240,6 +1274,6 @@ func separate(u:Dictionary,dt:float):
 
 func separation(u:Dictionary,o:Dictionary)->float:
 	if u.attack_style=="guardian" or o.attack_style=="guardian":
-		if u.team!=o.team:return .302
+		if kin[u.team]!=kin[o.team]:return .302
 		if u.auto_chase or o.auto_chase or u.foe or o.foe:return .328
 	return .688

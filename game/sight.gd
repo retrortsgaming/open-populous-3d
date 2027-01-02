@@ -484,7 +484,8 @@ func index_scenery():
 	for mat in w.plant_mats.values():mat.set_shader_parameter("sight_mask",true)
 	# Roof lanterns and the braziers flanking each entrance have separate
 	# roots. Link their visual cutaway to the matching structure.
-	var posts=[g.BASE,g.RED]
+	var posts=[]
+	posts.append_array(g.world.homes)
 	for gate in g.gates:
 		posts.append(gate.p)
 		fixtures[gate.p]=[gate.orb]
@@ -750,8 +751,7 @@ func scan(distance,flyby):
 		if distance<=9.4 and g.expedition and g.combat and g.combat.watch and g.combat.watch.focused:
 			var watch=g.combat.watch.selected()
 			if watch and watch.gunner and watch.p.distance_squared_to(last)<9.:
-				var guard=g.by_id(watch.gunner)
-				if guard and guard.garrison==watch.id and guard.hp>.0:
+				for guard in g.combat.watch.crew.people(watch):
 					add_ray(guard.node.position+w.up(guard.p)*.295,.222,distance)
 		if g.fleet and g.fleet.selected():
 			var craft=g.fleet.selected()
@@ -810,8 +810,9 @@ func scan(distance,flyby):
 		var cover=structure(row.tower,row.p)
 		if !cover:continue
 		group(row.node,cover.goal,cover)
-		if row.get("gunner",0) and row.station!="approaching":
-			var u=g.by_id(row.gunner)
+		for seat in ([row]+row.mates if row.get("gunner",0) else []):
+			if seat.station=="approaching":continue
+			var u=g.by_id(seat.gunner)
 			if u and u.garrison:group(u.node,cover.goal,cover,u)
 	for lamp in g.climate.lamps:
 		if lamp.has("tower") or !is_instance_valid(lamp.node) or !lamp.node.visible or lamp.p.distance_squared_to(framed)>128.:continue

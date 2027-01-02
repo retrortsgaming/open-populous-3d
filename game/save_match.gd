@@ -165,12 +165,14 @@ func capture():
 		var node=g.lodges[i].node
 		data.lodges[i].original=g.expedition or (is_instance_valid(node) and originals.has(node))
 	for key in g.groups:data.groups[key]=id_list(g.groups[key])
+	if !g.vips.is_empty():data.vips=g.vips.duplicate(true)
 	Chapter.capture(g,data)
 	if g.get("lesson"):data.guidance=g.lesson.snapshot().duplicate(true)
 	if g.get("incantation"):
 		data.incantation=g.incantation.pack().duplicate(true)
 		data.chant_history=g.incantation.history.duplicate()
 	if g.get("rally"):data.rally=g.rally.snapshot().duplicate(true)
+	if g.get("mage"):data.mage=g.mage.snapshot()
 	if g.get("covenant"):
 		var links=g.covenant.snapshot()
 		if !links.is_empty():data.covenant=links
@@ -216,6 +218,13 @@ func capture():
 	if g.expedition:
 		data.village=village(g.village)
 		data.fleet=keys(g.fleet,HARBOR)
+		# More than one craft selected, and the craft in the groups on the number keys.
+		if g.fleet.squad.size()>1:data.fleet.squad=g.fleet.squad.duplicate()
+		var teams={}
+		for key in g.fleet.teams:
+			var ids=g.fleet.teams[key].filter(func(id):return g.fleet.registry.has(id))
+			if !ids.is_empty():teams[key]=ids
+		if !teams.is_empty():data.fleet.teams=teams
 		data.fleet.items=records(g.fleet.items)
 		for c in data.fleet.items:
 			if !c.has("reef"):c.reef=.0
@@ -313,12 +322,16 @@ static func valid_map_rows(data):
 		for row in edit[1]:
 			if !(row is Array) or row.size()!=5 or typeof(row[0])!=TYPE_INT or typeof(row[1])!=TYPE_INT:return false
 			if !Fields.real_number(row[2]) or !Fields.real_number(row[3]) or !Fields.real_number(row[4]):return false
+	if !(w.get("clearings",[]) is Array):return false
+	for row in w.get("clearings",[]):
+		if !(row is Array) or row.size()!=3 or !Fields.point(row[0]) or !Fields.real_number(row[1]) or !Fields.real_number(row[2]):return false
 	for tree in data.climate.woods:
 		if !(tree is Array) or tree.size()!=3 or !Fields.point(tree[0]) or typeof(tree[1])!=TYPE_BOOL:return false
 		if tree[2]!=null and !Fields.real_number(tree[2]):return false
 	for tower in data.climate.towers:
 		if !Fields.integer(tower.get("gate",-1),-1,data.gates.size()-1):return false
 		if !Fields.point(tower.get("p")) or !Fields.real_number(tower.get("hp")) or !Fields.real_number(tower.get("clock")):return false
+		if !preload("res://sentry.gd").valid_crew(tower):return false
 	for key in ["focus","centre"]:
 		if !Fields.point(data.main[key]):return false
 	for key in ["distance","zoom","yaw","bearing","step_bank","mana","hp"]:
@@ -398,7 +411,7 @@ static func valid_jigs(jigs):
 # A projectile can outlive its target. Check the allocated wolf ID range,
 # never a human with the same ID or just the current set of live wolves.
 static func valid_wolf_shot(f,last:int)->bool:
-	if !Fields.integer(f.get("target"),1,last) or f.get("arm") not in ["arrow","flare"]:return false
+	if !Fields.integer(f.get("target"),1,last) or f.get("arm") not in ["arrow","flare","volley"]:return false
 	if typeof(f.get("cast"))!=TYPE_BOOL or f.cast!=(f.arm=="flare"):return false
 	if typeof(f.get("whistle"))!=TYPE_BOOL or !Fields.integer(f.get("side"),0,1):return false
 	if typeof(f.get("caster"))!=TYPE_INT or f.caster<=0:return false
@@ -416,7 +429,8 @@ static func valid_wolf_orders(u,last:int)->bool:
 	if u.get("action_type")!="wolf":return true
 	if last<1 or !Fields.real_number(u.get("delay")) or u.delay<.0:return false
 	# On release target becomes -1, even while the swing is recovering.
-	if u.delay==.0:return Fields.integer(u.get("target"),-1,-1)
+	# Aboard the clock of the shot is kept by the craft.
+	if u.delay==.0:return Fields.integer(u.get("target"),-1,-1) or u.ship!=0 and Fields.integer(u.get("target"),1,last)
 	return Fields.integer(u.get("target"),1,last)
 
 # The origin stays with its producer, including during a temporary trance.
@@ -536,6 +550,7 @@ static func schema(data,reading):
 	if data.units.size()>LIMIT_UNITS or data.gates.size()!=(4 if data.long else 2):return false
 	if !identities(data.flights,"serial",data.main.get("next_shot",0)):return false
 	for shot in data.flights:
+		if shot.get("kind")=="fireball" and !preload("res://mage.gd").valid_ball(shot):return false
 		if shot.get("kind")=="wolf" and !valid_wolf_shot(shot,last_wolf):return false
 		if shot.get("kind")!="fissure":continue
 		if !Fields.point(shot.get("q")) or !Fields.real_number(shot.get("age")) or shot.age>=.0:return false
@@ -568,6 +583,8 @@ static func schema(data,reading):
 		if typeof(u.hero)!=TYPE_BOOL or typeof(u.ship)!=TYPE_INT or typeof(u.get("transport",0))!=TYPE_INT:return false
 		if u.has("front") and !Fields.integer(u.front,0,3):return false
 		if typeof(u.get("mustered",false))!=TYPE_BOOL:return false
+		# Saves from before workers found work by themselves have none of these.
+		if !Fields.integer(u.get("idle",0),0,1000000) or typeof(u.get("own_work",false))!=TYPE_BOOL or !Fields.point(u.get("flagged",Vector2.ZERO)):return false
 		if !Fields.real_number(u.hp) or (not data.long and (u.ship or u.get("transport",0))):return false
 		if data.has("omens") and !Fields.actor(u):return false
 		if !valid_wolf_orders(u,last_wolf) or !Covenant.valid_actor(u,data.get("tick",0)):return false
@@ -583,7 +600,7 @@ static func schema(data,reading):
 		if !(u.p is Vector2) or !u.p.is_finite() or u.team not in [0,1] or ids.has(u.id) or u.id<=0 or u.id>=data.main.next_unit_id:return false
 		if !(u.route is PackedVector2Array) or !(u._pose is Transform3D):return false
 		if reading and !Manifest.route(u):return false
-		if u.role not in ["hand","guardian","slinger","mender","navigator","echo","turncoat"]:return false
+		if u.role not in ["hand","guardian","slinger","mender","navigator","echo","turncoat","mage"]:return false
 		if (u.role=="turncoat" and !data.long) or !Covert.valid_actor(u,data.get("tick",0)):return false
 		ids[u.id]=u
 	if !(data.get("battle",{}) is Dictionary):return false
@@ -592,6 +609,7 @@ static func schema(data,reading):
 	for id in deferred:
 		if typeof(id)!=TYPE_INT or !ids.has(id) or !ids[id].has("front"):return false
 		if typeof(deferred[id])!=TYPE_BOOL or !deferred[id]:return false
+	if !preload("res://mage.gd").valid(data.get("mage",{}),ids):return false
 	if !valid_chant(data,ids):return false
 	if !Worship.valid(data,ids):return false
 	if !Covenant.valid_snapshot(data.get("covenant",{}),ids,data.get("tick",0)):return false
@@ -649,6 +667,9 @@ static func schema(data,reading):
 		var f=data.fleet
 		if !f.has_all(HARBOR) or !(f.get("items") is Array):return false
 		if !identities(f.items,"id",f.next_id) or !identities(v.sites,"id",v.next_site):return false
+		if !(f.get("squad",[]) is Array) or !(f.get("teams",{}) is Dictionary):return false
+		for ids_of in f.get("teams",{}).values()+[f.get("squad",[])]:
+			if !(ids_of is Array) or ids_of.any(func(id):return typeof(id)!=TYPE_INT):return false
 		if reading:
 			if !f.has("pressure") or !valid_deliveries(data):return false
 			for site in v.sites:
@@ -702,6 +723,11 @@ func rebuild_units(data):
 		if u.role=="hand" and g.village and g.village.has_method("fit_tool"):g.village.fit_tool(u)
 	g.chosen=by_id(data.chosen)
 	for key in data.groups:g.groups[key]=by_id(data.groups[key])
+	g.vips={}
+	var vips=data.get("vips",{})
+	if vips is Dictionary:
+		for key in vips:
+			if key is int and vips[key] is Array:g.vips[key]=vips[key].filter(func(role):return role is String and role in g.VIPS)
 	if g.get("unit_rng"):g.unit_rng.state=data.rng
 
 func boats(f,data):
@@ -715,6 +741,9 @@ func boats(f,data):
 	for c in f.items:
 		if !c.has("reef"):c.reef=.0
 		f.registry[c.id]=c
+	f.teams={}
+	for key in data.get("teams",{}):f.teams[key]=data.teams[key].duplicate()
+	f.gather(data.get("squad",[f.current]))
 	for c in f.items:f.art.create(c,false)
 	for c in f.items:
 		if !c.has("raise"):continue
@@ -772,6 +801,7 @@ func hydrate(data):
 		put(g.combat.arrows,data.battle.shots,PROJECTILES)
 		g.combat.watch.fired=data.battle.get("lookout",0)
 	g.flights=data.flights
+	g.mage.restore(data.get("mage",{}))
 	g.rites.restore(data.rites)
 	if g.get("bodies") and g.bodies.has_method("restore"):g.bodies.restore(data.bodies)
 	if g.tide and g.tide.has_method("restore") and !data.campaign.is_empty():g.tide.restore(data.campaign)

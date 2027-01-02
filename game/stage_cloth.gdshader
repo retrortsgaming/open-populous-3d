@@ -1,5 +1,6 @@
 shader_type spatial;
 render_mode cull_back,diffuse_burley,specular_disabled;
+#include "res://land_air.gdshaderinc"
 // The old blue sail on its pole. How it moves was worked out beforehand by a
 // cloth simulation: from hanging still, through the first gust, to a
 // long stretch of wind that repeats. stage_cloth_move.png holds one row per
@@ -47,4 +48,5 @@ void fragment(){
 	ROUGHNESS=.95;
 	EMISSION=mix(c*vec3(1.6,1.75,1.9)+vec3(.012,.03,.06),c*.34,sewn)*sun;
 	BACKLIGHT=c*mix(.6,.2,sewn);
+	EMISSION+=land_air(VERTEX,VIEW,VIEW_MATRIX);
 }

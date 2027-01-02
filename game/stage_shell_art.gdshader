@@ -1,5 +1,6 @@
 shader_type spatial;
 render_mode diffuse_burley;
+#include "res://land_air.gdshaderinc"
 // The painted shell model with a lamp inside: warm from below, dark at the tip,
 // its two painted windows and the doorway alight.
 uniform sampler2D map : source_color,filter_linear_mipmap_anisotropic;
@@ -26,4 +27,5 @@ void fragment(){
 	EMISSION=lit*(vec3(1.,.42,.12)*c*.5*(1.-.6*h)+vec3(1.,.50,.12)*pane*1.7+vec3(1.,.42,.12)*room*.9)
 		// The painted glass still holds a little of the evening.
 		+vec3(1.,.55,.18)*c*pane*(1.-lit)*.35;
+	EMISSION+=land_air(VERTEX,VIEW,VIEW_MATRIX);
 }

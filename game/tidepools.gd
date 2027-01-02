@@ -15,6 +15,7 @@ const ShoreCrab=preload("res://shore_crab.gd")
 const SKIN="""
 shader_type spatial;
 render_mode diffuse_burley, specular_schlick_ggx;
+#include "res://land_air.gdshaderinc"
 varying float gleam;
 void vertex(){
 	float weight=UV.y;
@@ -31,7 +32,7 @@ void fragment(){
 	ALBEDO=COLOR.rgb;
 	ROUGHNESS=mix(.53,.19,gleam);
 	SPECULAR=.36+.39*gleam;
-	EMISSION=COLOR.rgb*(.034+.087*gleam*gleam);
+	EMISSION=COLOR.rgb*(.034+.087*gleam*gleam)+land_air(VERTEX,VIEW,VIEW_MATRIX);
 }
 """
 # Two soft, broken wave fronts and a short crown of separate drops. Depth
@@ -230,6 +231,8 @@ var g
 var w
 var crabs:MultiMesh
 var crab_art
+var beds=[]          # [crabs, their look], eight in each
+var rich=false       # the shared maps have more of everything, and it is seen from further away
 var fish:MultiMesh
 var foam:MultiMesh
 var crab_count=0
@@ -267,12 +270,19 @@ func _batch(form:Mesh,capacity:int,label:String,surface:Material=null)->MultiMes
 func _init(game):
 	g=game
 	w=g.world
+	rich=!w.match_map.is_empty()
 	var paint=_material(SKIN)
 	crab_art=ShoreCrab.new(g)
 	crabs=_batch(crab_art.mesh,MAX_CRABS,"Sand crabs",crab_art.paint)
-	fish=_batch(Form.new().build(1,paint),MAX_FISH,"Leaping fish")
-	foam=_batch(Form.new().build(2,_material(WASH)),MAX_FISH*2,"Water crowns")
+	beds=[[crabs,crab_art]]
+	for i in 2 if rich else 0:
+		var art=ShoreCrab.new(g)
+		beds.append([_batch(art.mesh,MAX_CRABS,"Sand crabs",art.paint),art])
+	fish=_batch(Form.new().build(1,paint),fish_room(),"Leaping fish")
+	foam=_batch(Form.new().build(2,_material(WASH)),fish_room()*2,"Water crowns")
 	w.changed_land.connect(_reshaped)
+
+func fish_room()->int:return 9 if rich else MAX_FISH
 
 func prime(stack:Node3D):
 	# Borrow the same meshes for the hidden loading-frame pass. Do not
@@ -379,7 +389,7 @@ func sample(cell:Vector2i)->Dictionary:
 	# A fixed order per cell keeps this independent of how fast the camera
 	# arrived. Distant sea gets a lower rate than waters around the village.
 	var key=Vector2(cell)*TILE
-	var result={"anchor":key,"crab":null,"fish":[]}
+	var result={"anchor":key,"crab":null,"fish":[],"more":[]}
 	if absf(key.x)>w.span*.5-6. or absf(key.y)>w.latitude_cap-2.:return result
 	stream.seed=hash(Vector3i(cell.x,cell.y,w.layout))
 	var base=cell*TILE-Vector2i(4,4)
@@ -418,7 +428,30 @@ func sample(cell:Vector2i)->Dictionary:
 				result.fish.append(leap)
 				if result.fish.size()>=2:break
 				offset=fposmod(offset+stream.randf_range(.34,.67)*period,period)
+	if rich:crowd(result,land,deep)
 	return result
+
+# A whole family on every beach, and a shoal that leaps one after the other.
+func crowd(result,land,deep):
+	for j in 14 if !land.is_empty() else 0:
+		if result.more.size()>=5:break
+		var edge=land[stream.randi_range(0,land.size()-1)]
+		var walk=_beach(edge[0],edge[1],edge[2],edge[3],stream.randf_range(.165,.30))
+		if walk!=null and result.more.all(func(c):return c.p.distance_squared_to(walk.p)>.30):
+			walk.size*=stream.randf_range(1.,1.14)
+			result.more.append(walk)
+	if deep.is_empty() or stream.randf()<.35:return
+	var where=deep[stream.randi_range(0,deep.size()-1)]
+	var period=stream.randf_range(17.,29.)
+	var offset=stream.randf()*period
+	for j in 9:
+		if result.fish.size()>=6:break
+		var leap=_leap(where+Vector2(stream.randf_range(-1.5,1.5),stream.randf_range(-1.5,1.5)),period,fposmod(offset+j*.46,period))
+		if leap==null:continue
+		leap.height*=1.5
+		leap.duration=sqrt(8.*leap.height/9.81)
+		leap.size*=1.3
+		result.fish.append(leap)
 
 func _reshaped(area:Rect2i):
 	# Edit bounds are in half-metre cells. Keep unaffected coastal paths.
@@ -442,12 +475,12 @@ func _survey(cell:Vector2i):
 				var at=cell+Vector2i(i,j)
 				if !cache.has(at):cache[at]=sample(at)
 				var info=cache[at]
-				if info.crab!=null or !info.fish.is_empty():near.append(info)
+				if info.crab!=null or !info.fish.is_empty() or !info.more.is_empty():near.append(info)
 
 # A small frustum margin admits the whole animal before any limbs are
 # visible. Depth testing handles nearer banks, crew and objects.
 func _scuttle(c,t:float,weight:float):
-	if crab_count>=MAX_CRABS:return
+	if crab_count>=MAX_CRABS*beds.size():return
 	var age=fposmod(t+c.offset,c.period)
 	var u=smoothstep(.0,c.dash,age)-smoothstep(c.dash+c.rest,2.*c.dash+c.rest,age)
 	var s:Vector2=c.a.lerp(c.ctrl,u)
@@ -478,12 +511,13 @@ func _scuttle(c,t:float,weight:float):
 	var anchor0=b.y*(w.R+ground0.x+.68*support)
 	var root=anchor0-b.y*(.0011+SUNKEN*c.size*(1.-alive))
 	var gait=fposmod(u*c.strides,1.)
-	crabs.set_instance_transform(crab_count,Transform3D(basis,root))
-	crab_art.pose(self,crabs,crab_count,c,age,t,gait,anchor0,basis,up)
+	var bed=beds[crab_count/MAX_CRABS]
+	bed[0].set_instance_transform(crab_count%MAX_CRABS,Transform3D(basis,root))
+	bed[1].pose(self,bed[0],crab_count%MAX_CRABS,c,age,t,gait,anchor0,basis,up)
 	crab_count+=1
 
 func _crown(p:Vector2,age:float,t:float,gain:float,strength:float):
-	if age<.0 or age>=WAVE_TIME or ring_count>=MAX_FISH*2:return
+	if age<.0 or age>=WAVE_TIME or ring_count>=foam.instance_count:return
 	var b:Basis=w.frame(p)
 	var v=b.y*w.R
 	var h:float=w.altitude(p)
@@ -512,7 +546,7 @@ func _jump(j,t:float,weight:float):
 	if amount<.002:return
 	var u:float=dt/j.duration
 	if u>-.32 and u<1.32:
-		if fish_count>=MAX_FISH:return
+		if fish_count>=fish.instance_count:return
 		var p:Vector2=j.a.lerp(j.b,u)
 		var b:Basis=w.frame(p)
 		var y0:float=g.water.level(j.a,t-dt)
@@ -549,7 +583,7 @@ func render():
 	crab_count=0
 	fish_count=0
 	ring_count=0
-	if cold<.81 and eye.length()<w.R+30.:
+	if (cold<.81 or rich) and eye.length()<w.R+(46. if rich else 30.):
 		var ray:Vector3=-g.cam.global_basis.z
 		var closest=-eye.dot(ray)
 		var disc=w.R*w.R-eye.length_squared()+closest*closest
@@ -562,18 +596,26 @@ func render():
 			if d2>=400.:continue
 			var centre=w.up(info.anchor)*w.R
 			var range2=eye.distance_squared_to(centre)
-			if range2>961. or (centre-eye).dot(ray)<-6.:continue
-			var weight=wariness(d2,range2)*fair
-			if weight<.002:continue
+			if range2>(2200. if rich else 961.) or (centre-eye).dot(ray)<-6.:continue
+			var weight=wariness(d2,range2)
+			# Fish leap in a cold sea too, on these maps.
+			var alive=weight if rich else weight*fair
+			weight*=fair
+			if alive<.002:continue
 			if info.crab!=null and storm<.999:
 				_scuttle(info.crab,t,weight*(1.-storm))
+			for c in info.more:
+				if weight>.02 and storm<.999:_scuttle(c,t,weight*(1.-storm))
 			for leap in info.fish:
-				_jump(leap,t,weight*(1.-storm*smoothstep(.28,.65,leap.pigment)))
-	if crab_count>0:crab_art.submit()
-	if crabs.visible_instance_count!=crab_count:crabs.visible_instance_count=crab_count
+				_jump(leap,t,alive*(1.-storm*smoothstep(.28,.65,leap.pigment)))
+	for i in beds.size():
+		var here=clampi(crab_count-i*MAX_CRABS,0,MAX_CRABS)
+		if here>0:beds[i][1].submit()
+		if beds[i][0].visible_instance_count!=here:beds[i][0].visible_instance_count=here
 	if fish.visible_instance_count!=fish_count:fish.visible_instance_count=fish_count
 	if foam.visible_instance_count!=ring_count:foam.visible_instance_count=ring_count
 	last_time=t
 
 func wariness(d2:float,range2:float)->float:
+	if rich:return (1.-smoothstep(300.,400.,d2))*(1.-smoothstep(1300.,2200.,range2))
 	return (1.-smoothstep(220.,400.,d2))*(1.-smoothstep(506.,961.,range2))

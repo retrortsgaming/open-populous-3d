@@ -42,6 +42,7 @@
 		vec3 slope0=long_slope+(down_wind*mid_slope.x+cross_wind*mid_slope.y)*mid_gain;
 		vec3 slope1=slope0+(down_wind*fine_slope.x+cross_wind*fine_slope.y)*.21*near_water*mix(.6,1.,breeze);
 		float rolling=.60*swell_map.b+.40*chop_map.b;
+		#include "res://sea_stir.gdshaderinc"
 		// Metres of water below the surface, looking along the bent ray.
 		vec3 sight=normalize((INV_VIEW_MATRIX*vec4(VIEW,0.)).xyz);
 		float angle=clamp(dot(radial,sight),.0,1.);
@@ -86,8 +87,10 @@
 		float body=1.-exp(-path*2.1);
 		vec3 ocean=floor_tint*through+scatter*body*exp(-path*.74)+deep*(1.-exp(-path*.92));
 		// Crests thin out and pass light; troughs sink. Broad patches differ.
-		ocean*=mix(.72,1.26,smoothstep(-.85,.95,swell_h+.9*(rolling-.5)))*(.84+.32*shoal.a);
+		ocean*=mix(.72,1.26,smoothstep(-.85,.95,swell_h+.9*(rolling-.5)+2.6*stir_lift))*(.84+.32*shoal.a);
 		float thin=smoothstep(.56,.88,rolling)*breeze;
+		thin+=.85*min(1.2,stir_crest);
+		ocean*=stir_shade;
 		ocean+=scatter*.62*thin*smoothstep(.1,.8,depth)*(1.-.5*storm);
 		vec2 cloud_drift=m*.0201+vec2(.0041,.0014)*t;
 		vec2 cover=textureLod(overcast,cloud_drift,1.44).rg;
@@ -126,7 +129,7 @@
 		caps=mix(caps,ridge*froth*.8,storm);
 #endif
 		caps*=mix(smoothstep(.16,.7,bed),smoothstep(.03,.2,bed),storm);
-		float sea_foam=clamp(surf_foam*(.85+.55*froth)*(1.+.9*storm)+caps,.0,.97);
+		float sea_foam=clamp(surf_foam*(.85+.55*froth)*(1.+.9*storm)+caps+stir_foam,.0,.97);
 		vec3 froth_paint=mix(vec3(.36,.50,.50),vec3(.80,.85,.84),froth);
 		float plates=.0;
 		float plate_rim=.0;
@@ -156,8 +159,8 @@
 #ifndef SEA_MOODS
 		cap_ice=floe;
 #endif
-		vec3 normal=normalize(radial+slope0*(1.-.9*cap_ice)-rise);
-		vec3 normal_fine=normalize(radial+slope1*(1.-.9*cap_ice)-rise);
+		vec3 normal=normalize(radial+slope0*(1.-.9*cap_ice)-rise_all);
+		vec3 normal_fine=normalize(radial+slope1*(1.-.9*cap_ice)-rise_all);
 		vec3 ray=reflect(-sight,normal);
 		ray+=radial*max(.0,.02-dot(ray,radial));
 		float facing=clamp(dot(normal_fine,sight),.0,1.);
@@ -181,7 +184,7 @@
 			cloud_uv+=vec2(dot(east,ray),-dot(south,ray))*(flight/21.4);
 			vec2 cumulus=textureLod(overcast,cloud_uv,1.9).rg;
 			atmosphere=mix(atmosphere,mix(rim,sea_cloud,.6),smoothstep(.2,.8,cumulus.r)*.6);
-			vec3 image_ray=reflect(-sight,normalize(radial+.5*slope0-rise));
+			vec3 image_ray=reflect(-sight,normalize(radial+.5*slope0-rise_all));
 			if(angle<.92&&depth>.02){
 				vec4 bank=banks(m,radial,east,south,image_ray,ripple.r);
 				mirror=bank.a*(1.-smoothstep(.74,.92,angle));
@@ -189,7 +192,7 @@
 			}
 			for(int i=0;i<hull_count;i++){
 				vec3 delta=hull_core[i].xyz-CAMERA_POSITION_WORLD;
-				vec4 image=keel(p+radial*displacement,image_ray,hull_core[i],hull_axis[i],hull_frame[i],dot(delta,delta),ripple.g,froth);
+				vec4 image=keel(p+radial*displacement,image_ray,hull_core[i],hull_axis[i],hull_frame[i],hull_dye[i],dot(delta,delta),ripple.g,froth);
 				reflected=mix(reflected,image.rgb,image.a);
 				mirror=mix(mirror,1.,image.a);
 				silhouette=max(silhouette,image.a);
@@ -208,7 +211,7 @@
 		// Glitter: single facets close by, one broad road further out. Both
 		// live only around the mirror line to the sun or the moon.
 		float star_up=smoothstep(-.02,.10,dot(radial,sunlight));
-		vec3 sharp=reflect(-sight,normalize(radial+slope1*1.35-rise));
+		vec3 sharp=reflect(-sight,normalize(radial+slope1*1.35-rise_all));
 		float hit=max(.0,dot(sharp,sunlight));
 		float facets=pow(hit,mix(180.,620.,near_water))*mix(.5,3.4,near_water);
 		float wide=pow(max(.0,dot(ray,sunlight)),mix(90.,38.,gust))*.20;

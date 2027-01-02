@@ -1,5 +1,6 @@
 shader_type spatial;
 render_mode diffuse_burley;
+#include "res://land_air.gdshaderinc"
 // Painted posts and stones that take the weather: snow lies on whatever looks
 // up, thickest on the arm, the top and the stones round the foot.
 uniform sampler2D map:source_color,filter_linear_mipmap_anisotropic;
@@ -39,4 +40,5 @@ void fragment(){
 	ROUGHNESS=mix(.82,.93,snow);
 	SPECULAR=.2;
 	EMISSION=ALBEDO*bounce.rgb*.04;
+	EMISSION+=land_air(VERTEX,VIEW,VIEW_MATRIX);
 }

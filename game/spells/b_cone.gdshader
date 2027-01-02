@@ -2,6 +2,7 @@ shader_type spatial;
 // A raw volcano over the lifted ground: gullied ash rock, a lit crater and
 // tongues of lava that run down, crust over and stay as black rope.
 render_mode cull_disabled,skip_vertex_transform,specular_schlick_ggx,alpha_to_coverage;
+#include "res://land_air.gdshaderinc"
 global uniform float tide_radius;
 uniform sampler2D field:filter_linear,repeat_enable;
 uniform sampler2D foam_map:filter_linear_mipmap_anisotropic,repeat_enable;
@@ -139,4 +140,5 @@ void fragment(){
 	ALPHA_SCISSOR_THRESHOLD=.45;
 	ALPHA_ANTIALIASING_EDGE=.3;
 	ALPHA_TEXTURE_COORDINATE=chart*256.;
+	EMISSION+=land_air(VERTEX,VIEW,VIEW_MATRIX);
 }

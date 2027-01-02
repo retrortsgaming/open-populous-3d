@@ -92,14 +92,15 @@ func begin(id,p):
 	# Audio has its own channel. Never wait for narration, notifications,
 	# the operating system mixer or a missing output device.
 	g.mixbus.chant_now(id,voice)
-	g.mixbus.s45.windup(g.mixbus,id,p)
+	g.mixbus.s45.windup(g.mixbus,id,p,int(u.team!=g.me))
 	g.fx.casting.windup(g.fx,u,p,id,span0*STEP)
 	if g.fx.kit:g.fx.kit.windup(pending)
 	g.vignette.cue(pending)
 	note("start")
 
+# Sitting in a boat or a balloon is fine. Climbing in or out is not.
 func invalid(u):
-	return !u or u!=g.leader or u.hp<=.0 or u.ship or u.home_phase or u.garrison or u.ragdoll or u.drown>.0 or u.air>.0 or u.stun>.0 or u.debark>.0
+	return !u or u!=g.leader or u.hp<=.0 or (u.ship and u.ride<1.) or u.home_phase or u.garrison or u.ragdoll or u.drown>.0 or u.air>.0 or u.stun>.0 or u.debark>.0
 
 func interrupt(message=""):
 	if !winding():return false
@@ -114,7 +115,7 @@ func interrupt(message=""):
 		u.spell_left=.0
 		if u.hp>.0 and !u.ship and !u.ragdoll and u.air<=.0:g.combat.idle(u,.12)
 	if pending.has("stored"):
-		g.worship.stores.put_back(0,id,pending.stored)
+		g.worship.stores.put_back(g.row,id,pending.stored)
 	elif pending.paid:
 		g.mana=minf(150.,g.mana+g.A.ACTIONS[id].light)
 		g.ready_time[id]=.0

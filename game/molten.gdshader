@@ -5,6 +5,7 @@ uniform sampler2D currents : repeat_enable, filter_linear_mipmap;
 // while pressure collects beneath the crust and zero as it fractures.
 uniform vec4 motion;
 uniform vec4 pops[4];
+uniform float stream=0.; // 1: a stream between banks, not the round lake of the crater
 varying vec2 chart;
 varying vec3 boil;
 varying vec2 drift;
@@ -42,7 +43,7 @@ vec3 plates(vec2 q){
 
 void vertex(){
 	vec2 p=VERTEX.xz;
-	float r=length(p);
+	float r=mix(length(p),.0,stream);
 	float t=motion.x;
 	chart=p;
 	float edge=1.-smoothstep(1.69,2.38,r);
@@ -54,6 +55,7 @@ void vertex(){
 	vec2 current=vec2(.059*t,-.033*t);
 	vec2 scab=drift+.25*(textureLod(currents,drift*.31+.41*current,1.).rg-.5);
 	vec2 chips=vec2(scab.x*1.77+scab.y*.52,scab.y*2.38-scab.x*.46);
+	chips*=1.-.36*stream;
 	chips+=current+vec2(.031*sin(t*.73+p.y*5.),.047*cos(t*.85+p.x*4.4));
 	lift+=.056*smoothstep(.04,.44,plates(chips).x)-.015;
 	boil=vec3(.0);
@@ -81,6 +83,7 @@ void vertex(){
 		boil.z=max(boil.z,e.w*smoothstep(.22,.44,a)*(1.-smoothstep(.48,1.42,a))*(1.-smoothstep(.0,width*1.48,dist)));
 	}
 	// The underside meets the local bowl, including sub-texel rim changes.
+	lift*=1.-.62*stream;
 	VERTEX.y+=lift+.024*motion.y-.0115*r*r-.62*smoothstep(2.20,2.57,r);
 }
 
@@ -98,12 +101,13 @@ void fragment(){
 	float night=motion.z;
 	float cool=motion.w;
 	vec2 p=chart;
-	float r=length(p);
+	float r=mix(length(p),.6,stream);
 	vec2 shift=vec2(.059*t,-.033*t);
 	vec4 rope=texture(currents,drift*.31+shift*.41);
 	vec4 grit=texture(currents,drift*1.16+shift*.82+rope.rg*.11);
 	vec2 currents_uv=drift+(.25*rope.rg+.081*grit.ab-.165);
 	vec2 q=vec2(currents_uv.x*1.77+currents_uv.y*.52,currents_uv.y*2.38-currents_uv.x*.46);
+	q*=1.-.36*stream;
 	q+=shift+vec2(.031*sin(t*.73+p.y*5.),.047*cos(t*.85+p.x*4.4));
 	vec3 cell=plates(q);
 	float swirl=sin(2.98*drift.x-2.52*drift.y+rope.g*5.+.88*t);
@@ -130,6 +134,8 @@ void fragment(){
 	thermal+=channel*(.396+.073*feed)+.185*core+.33*fissure;
 	thermal+=.113*storm-.036*cool-.042*bank+.043*swirl;
 	thermal*=1.-.44*boil.z;
+	// Along a stream wide rafts of crust drift, the heat shows between them.
+	thermal-=.10*stream*(1.-core)+.05*stream;
 	float head=boil.x*(.82+.24*grit.r);
 	thermal=max(thermal,head*(1.09+.19*channel));
 	thermal+=boil.y*.41+boil.x*.14*heat_halo;

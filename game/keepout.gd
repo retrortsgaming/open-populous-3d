@@ -50,18 +50,30 @@ func _why(id,p,side):
 	var cone=id in ["terrace","caldera"]
 	if id=="earthquake" and w.altitude(p)<.29:return "Open the fault on land."
 	if cone and w.altitude(p)<.33:return "Choose a dry patch of land."
-	if p.distance_to(w.VENT)<(3.7 if cone else 3.3):return "The caldera resists shaping."
+	if p.distance_to(w.VENT)<(3.7 if cone else 3.3):return "Too close to the volcano. Aim farther away."
 	if !w.edits.is_empty():return "Wait for the earth to settle."
 	var asks=wants(id,p,side)
 	if asks==ALL:return ""
 	# A fault runs round a foundation, and may be aimed right at a house.
 	if id!="earthquake":
 		for pair in w.occupied:
-			if p.distance_to(pair[0])<pair[1]+FOUNDATION:return "Foundations are protected."
+			if p.distance_to(pair[0])<pair[1]+FOUNDATION:return farther(id,"this building")
 	if asks==0:
 		var hit=nearest(id,p,side)
-		if !hit.is_empty() and hit.gap<.0:return "Too close to %s."%hit.name
-	return cuts(p) if id=="undertow" else ""
+		if !hit.is_empty() and hit.gap<.0:return farther(id,hit.name)
+	return cuts(p,side) if id=="undertow" else ""
+
+# The ring is drawn round the place while the power is held (waymarks.gd).
+static func farther(id,name)->String:
+	return "%s must land farther from %s. Move outside the red ring."%[A.ACTIONS[id].title,name]
+
+# What the ring is drawn round: the building that refuses here, else the nearest place.
+func fence(id,p,side=0)->Dictionary:
+	if id!="earthquake":
+		for pair in w.occupied:
+			var r=pair[1]+FOUNDATION
+			if p.distance_to(pair[0])<r:return {"p":pair[0],"name":"this building","r":r,"gap":p.distance_to(pair[0])-r}
+	return nearest(id,p,side) if wants(id,p,side)==0 else {}
 
 func wants(id,p,side):
 	if id=="upwell" and g.active_crossings.any(func(q):return q.distance_to(p)<RIPPLE):return NEAR
@@ -73,15 +85,22 @@ func wants(id,p,side):
 # loose: not even that.
 func places(side=0)->Array:
 	var list=[{"p":g.BASE,"size":1.3,"name":"your hearth" if side==0 else "the hearth","road":side!=0,"home":true},
-		{"p":g.RED,"size":1.2,"name":"the rival hearth","road":side==0}]
+		{"p":g.RED,"size":1.2,"name":"the enemy hearth","road":side==0}]
 	# In a free match the rival's road may be flooded: that navigator has Upwell.
 	list[1].loose=g.stage_index<0
+	if g.shared:
+		list=[]
+		for t in g.tribes.list:
+			if t.out>=.0:continue
+			var own=t.row==side
+			list.append({"p":t.home,"size":1.3,"name":"your hearth" if own else "the hearth of the %s tribe"%g.tribes.NAMES[t.row],"road":!own,"loose":!own})
+			if own:list.back().home=true
 	for gate in g.gates:
 		list.append({"p":gate.p,"size":1.35,"name":"the beacon at "+gate.name if g.stage_index>=0 else "the %s gate"%gate.name})
 	if g.worship:
 		var vigils=g.worship.vigils
 		for s in vigils.stones:
-			if s.state!="sunk":list.append({"p":s.p,"size":vigils.radius_of(s),"name":"the "+vigils.KINDS[s.kind].title.trim_prefix("The ")})
+			if s.state!="sunk":list.append({"p":s.p,"size":vigils.radius_of(s),"name":"the "+vigils.title(s).trim_prefix("The ")})
 		for row in g.worship.cells.rows:
 			if g.worship.cells.standing(row):list.append({"p":row.p,"size":2.35,"name":"the prison"})
 	if g.omens:
@@ -152,9 +171,9 @@ static func _land(paths,roots,cells)->Array:
 		if n>best[1]:best=[roots.size()-1,n]
 	return best
 
-func cuts(p)->String:
+func cuts(p,side=0)->String:
 	var hole=[]
-	for c in w.reshape_plan(p,false,g.BASE)[0]:
+	for c in w.reshape_plan(p,false,g.tribes.tribe(side).home)[0]:
 		var cell=Vector2i(c[0],c[1])
 		if c[3]<.13 and w.nav.is_in_boundsv(cell) and !w.nav.is_point_solid(cell):hole.append(cell)
 	if hole.is_empty():return ""
@@ -167,17 +186,17 @@ func cuts(p)->String:
 	var after=Paths.new()
 	after.shore=w.routes.shore.duplicate()
 	for cell in hole:after.stamp(cell.x,cell.y,true)
-	for i in w.profile.get("channels",[0,1]):
+	for i in (w.profile.get("channels",[0,1]) if w.match_map.is_empty() else []):
 		var axis=(w.GATES[i]-w.BASE).normalized()
 		var plots=w.plots_near(w.BRIDGES[i],CROSSING+1.,.0)
 		for along in range(-12,13):
-			for side in range(-1,2):
-				var cell=Vector2i(((w.BRIDGES[i]+axis*(along*CROSSING/12.)+axis.orthogonal()*(side*.45))*2.).round())
+			for off in range(-1,2):
+				var cell=Vector2i(((w.BRIDGES[i]+axis*(along*CROSSING/12.)+axis.orthogonal()*(off*.45))*2.).round())
 				if !plots.any(func(pair):return pair[0].distance_to(Vector2(cell)*.5)<pair[1]):after.stamp(cell.x,cell.y,false)
 	# Whoever is joined now has to stay joined, with half the room round it.
 	var roots=[]
 	var lands={}
-	for place in places():
+	for place in places(side):
 		if place.get("sea",false) or place.get("loose",false):continue
 		var cells=_ring(place)
 		if cells.is_empty():continue

@@ -10,7 +10,7 @@ const LEADER=Color("ffd371")
 const FOE=Color("ff7456")
 const NEUTRAL=Color("ffc671")
 const OK=Color("8eeafa")
-const NAMES=["west","east","crown","reach"]
+const NAMES=["west","east","crown","reach","fifth","gate5","gate6"] # a shared map may have five
 var g
 var w
 var mats={}
@@ -21,13 +21,16 @@ var age=.0
 var range_age=.0
 var last_order=.0
 var last_spell=""
-var last_owner=0
+var hulls=[]        # a ring for every selected boat: [name of its zone, boat]
+const MANY=14
 var shade=.0
 var strength=1.
 var test_intensity=1.
+var glow
 func _init(game):
 	g=game
 	w=g.world
+	glow=preload("res://build_glow.gd").new(g)
 	if OS.get_cmdline_user_args().has("--test-run"):
 		if OS.get_cmdline_user_args().has("faint"):test_intensity=.69
 		if OS.get_cmdline_user_args().has("bold"):test_intensity=1.38
@@ -79,6 +82,7 @@ func boot():
 	zones.range=zone(create(self,widest*(1.+preload("res://casting.gd").HILL),1),g.BASE,widest,.048,LEADER,1)
 	zones.keep=zone(create(self,8.2,1),g.BASE,1.,.034,FOE,1)
 	zones.ship=zone(create(self,2.4,2),g.BASE,1.86,.031,FRIEND,2)
+	hulls=[["ship",0]]
 	air_marks=[air_mark(0),air_mark(1)]
 func zone(node,p,r,width,c,kind):
 	node.position=w.spot(p)
@@ -106,7 +110,7 @@ func animate_units(dt):
 	if chosen.size()>=16:
 		for u in chosen:marked[u.id]=true
 	for u in g.units:
-		if u.team or u.ship or u.garrison or u.home_phase or u.role=="echo":
+		if u.team!=g.me or u.ship or u.garrison or u.home_phase or u.role=="echo":
 			if u.lit>0.:
 				u.lit=.0
 				u.halo.visible=false
@@ -132,13 +136,24 @@ func clear_air(mark):
 	mark.phase=.0
 	mark.key=0
 
-func air_selection(dt,shown,near,craft):
-	var key=0
+func air_selection(dt,shown,near,picked):
+	var keys=[]
 	if shown and !g.front and near>.0:
-		if craft and craft.air and !craft.team and craft.hp>.0:key=craft.id
-		elif g.scout and g.scout.selected:key=-1
-	if key!=0 and air_marks[0].key!=key and air_marks[1].key!=key:
-		var slot=air_marks[0] if air_marks[0].phase<=air_marks[1].phase else air_marks[1]
+		for craft in picked:
+			if craft.air and craft.team==g.me and craft.hp>.0 and keys.size()<MANY:keys.append(craft.id)
+		if keys.is_empty() and g.scout and g.scout.selected:keys.append(-1)
+	for key in keys:
+		if air_marks.any(func(mark):return mark.key==key):continue
+		# A free ring, a new one for a large group, or the one that is fading already.
+		var slot=null
+		for mark in air_marks:
+			if mark.key==0 and slot==null:slot=mark
+		if slot==null and keys.size()>1 and air_marks.size()<MANY+2:
+			slot=air_mark(air_marks.size())
+			air_marks.append(slot)
+		for mark in air_marks:
+			if slot==null and !(mark.key in keys):slot=mark
+		if slot==null:continue
 		clear_air(slot)
 		slot.key=key
 	for mark in air_marks:
@@ -146,7 +161,7 @@ func air_selection(dt,shown,near,craft):
 		if !shown or g.front or near<=.0:
 			clear_air(mark)
 			continue
-		var active=key==mark.key
+		var active=mark.key in keys
 		mark.phase=move_toward(mark.phase,1. if active else .0,dt*(6.9 if active else 4.5))
 		if mark.phase<=.0 and !active:
 			clear_air(mark)
@@ -158,7 +173,7 @@ func air_selection(dt,shown,near,craft):
 		else:
 			var ship=g.fleet.get_craft(mark.key) if g.fleet else null
 			var art=g.fleet.art.frames.get(mark.key) if ship else null
-			if !art or !ship.air or ship.team or ship.hp<=.0:
+			if !art or !ship.air or ship.team!=g.me or ship.hp<=.0:
 				clear_air(mark)
 				continue
 			basket(mark,art.node,art.lens,near,1.13)
@@ -246,26 +261,42 @@ func chant_trace(d,near):
 const SOFT=4.2
 func keep_clear():
 	# What the story asks for gets no ring: it would warn of the very target.
-	if g.keepout.wants(g.armed,g.pointed,0)!=0:return
-	var place=g.keepout.nearest(g.armed,g.pointed)
-	if place.is_empty() or place.gap>SOFT or !g.visible_at(place.p):return
+	if g.keepout.wants(g.armed,g.pointed,g.me)==g.keepout.ALL:return
+	var place=g.keepout.fence(g.armed,g.pointed,g.me)
+	if place.is_empty() or place.gap>SOFT or (place.gap>=.0 and !g.visible_at(place.p)):return
 	var ring=zones.keep
 	if ring.p!=place.p:ring.alpha=.0
 	ring.p=place.p
 	ring.r=place.r
 	ring.count=clampf(roundf(place.r*16.1),21.,120.)
 	ring.color=FOE if place.gap<.0 else LEADER
-	ring.level=.36*(1.-smoothstep(.0,SOFT,place.gap))+(.12 if place.gap<.0 else .0)
+	ring.width=.034 if place.gap>=.0 else .075
+	ring.level=.36*(1.-smoothstep(.0,SOFT,place.gap)) if place.gap>=.0 else .95
+
+# Expand in the hand: every lodge that can still grow has a bright ring.
+func lodges(near):
+	var k=0
+	for s in g.village.growing():
+		if s.team!=g.me or !g.visible_at(s.p):continue
+		var name0="grow%d"%k
+		k+=1
+		if !zones.has(name0):zones[name0]=zone(create(self,2.9,1),s.p,1.,.05,OK,1)
+		var a=zones[name0]
+		if a.p!=s.p:a.alpha=.0
+		a.p=s.p
+		a.r=g.A.ACTIONS.lodge.radius+.45
+		a.count=48.
+		a.level=near*(.78+.12*sin(age*3.4))
 
 func tick(dt):
 	dt=minf(dt,.075)
 	age+=dt
 	var shown=g.state=="play" and !g.photo
 	var near=1.-smoothstep(43.,62.,g.distance)
-	var craft=g.fleet.selected() if g.fleet and g.fleet.current else null
-	air_selection(dt,shown,near,craft)
+	var picked=g.fleet.picked() if g.fleet else []
+	air_selection(dt,shown,near,picked)
 	for kind in mats:
-		if kind==3 and !air_marks[0].node.visible and !air_marks[1].node.visible:continue
+		if kind==3 and !air_marks.any(func(mark):return mark.node.visible):continue
 		var material=mats[kind]
 		g.water.upload(material,g.elapsed)
 		material.set_shader_parameter("clock",age)
@@ -278,7 +309,9 @@ func tick(dt):
 		for j in g.gates.size():
 			var gate=g.gates[j]
 			var a=zones[NAMES[j]]
-			a.color=a.color.lerp(FRIEND if gate.own>0 else (FOE if gate.own<0 else NEUTRAL),1.-exp(-dt*5.2))
+			var ring=FRIEND if gate.own>0 else (FOE if gate.own<0 else NEUTRAL)
+			if g.shared and gate.row>=0:ring=g.tribes.color(gate.row)
+			a.color=a.color.lerp(ring,1.-exp(-dt*5.2))
 			var hover=g.pointed!=null and gate.p.distance_squared_to(g.pointed)<20.
 			if g.visible_at(gate.p):
 				var emphasis=gate.fight or hover or (abs(gate.v)>.01 and abs(gate.v)<.99)
@@ -304,9 +337,11 @@ func tick(dt):
 			queued.r=g.A.ACTIONS[g.casting.id].radius
 			queued.level=(.52+.13*sin(age*4.))*(.2 if g.armed!="" else 1.)
 			queued.count=clampf(queued.r*13.,18.,83.)
+		if g.armed=="upgrade" and g.village:lodges(near)
 		if g.armed!="" and g.pointed!=null and g.cursor.x>g.hud.RAIL_WIDTH:
 			var aim=zones.aim
-			var valid=g.reason(g.pointed,g.armed)==""
+			var why0=g.reason(g.pointed,g.armed)
+			var valid=why0=="" or g.later.soon(g.armed,why0)
 			if last_spell!=g.armed:
 				aim.alpha=.0
 				range_age=.0
@@ -322,6 +357,10 @@ func tick(dt):
 			if g.keepout.shapes(g.armed):keep_clear()
 			aim.level=.645 if valid else .71
 			if valid and g.armed=="tsunami":aim.level=.0
+			# A building has its ring from the same pen as the ground it may stand on.
+			if glow.holo and glow.fits(g.armed):
+				aim.level=.0
+				glow.ring=[aim.p,aim.r,valid]
 			range_age+=dt
 			if g.A.ACTIONS[g.armed].kind=="spell" and g.respawn<=0 and !g.testing and !g.basin.active_view():
 				var reach=zones.range
@@ -330,13 +369,23 @@ func tick(dt):
 				reach.r=g.casting.reach(g.leader.p,g.armed)
 				# It stays bright while the pointer is outside it.
 				reach.level=.61*(1. if walks else 1.-.52*smoothstep(1.71,2.24,range_age))
-		if craft and !craft.air and g.visible_at(craft.p):
-			if last_owner!=craft.id:
-				zones.ship.alpha=.0
-				last_owner=craft.id
-			zones.ship.p=craft.p
-			zones.ship.level=near*.53
+		var boats=picked.filter(func(c):return !c.air and g.visible_at(c.p)).slice(0,MANY)
+		for c in boats:
+			var ring=null
+			for row in hulls:if row[1]==c.id:ring=row
+			for row in hulls:
+				if ring==null and !boats.any(func(o):return o.id==row[1]):ring=row
+			if ring==null:
+				ring=["ship"+str(hulls.size()),0]
+				zones[ring[0]]=zone(create(self,2.4,2),c.p,1.86,.031,FRIEND,2)
+				hulls.append(ring)
+			if ring[1]!=c.id:
+				zones[ring[0]].alpha=.0
+				ring[1]=c.id
+			zones[ring[0]].p=c.p
+			zones[ring[0]].level=near*.53
 	last_spell=g.armed
+	glow.tick(dt,shown)
 	for key in zones:
 		var z=zones[key]
 		if z.level==0. and z.alpha==0.:continue

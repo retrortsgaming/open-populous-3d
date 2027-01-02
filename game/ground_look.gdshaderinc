@@ -217,7 +217,7 @@
 		for(int i=0;i<site_count;i++){
 			vec2 a=sites[i];
 			vec2 delta=m-a;
-			vec2 dir=(a.x<0.?villages.xy:villages.zw)-a;
+			vec2 dir=(yard_ways?yards[i]:(a.x<0.?villages.xy:villages.zw))-a;
 			float k=clamp(dot(delta,dir)/max(.01,dot(dir,dir)),0.,1.);
 			vec2 d=delta-dir*k;
 			closest=min(closest,vec2(dot(d,d),dot(delta,delta)));
@@ -346,6 +346,78 @@
 			float wet_rock=(1.-smoothstep(reach_up*.55,reach_up,h))*smoothstep(.42,.78,slope);
 			land=mix(land,rock*vec3(.30,.33,.34)+vec3(.004,.010,.006)*tufts.g,wet_rock*.92);
 			salt_mask*=1.-wet_rock;
+		}
+		if(land_dress.x+land_dress.y+land_dress.z+land_dress.w>.001){
+			float bare_v=(1.-smoothstep(.40,.80,slope))*(1.-.55*trail);
+			vec4 far_v=texture(map_grassland,blade_axis*.031+.03*(meadow.gr-.5));
+			if(land_dress.x>0.){
+				// Wind ripples on low dunes, coarse gravel in the hollows, warm rock.
+				float dune=.5+.5*sin(dot(m,vec2(.31,.52))+4.2*meadow.b+2.1*far_v.a);
+				float crease=dune_hi.b*.62+dune_hi.a*.38;
+				vec3 sand_v=mix(vec3(.375,.232,.112),vec3(.640,.452,.245),clamp(.42*dune+.34*crease+.30*far_v.b,0.,1.));
+				sand_v=mix(sand_v,vec3(.700,.545,.335),smoothstep(.62,.95,dune)*.45);
+				// Red sand lies in broad drifts between the pale one.
+				sand_v=mix(sand_v,sand_v*vec3(1.02,.74,.56),.62*smoothstep(.44,.66,.6*meadow.a+.4*far_v.g));
+				sand_v*=.80+.24*fine+.22*(crease-.5);
+				float reg=smoothstep(.52,.74,.55*gravel_hi.a+.45*far_v.a+.25*(loam-.5))*(1.-smoothstep(.55,.9,dune));
+				sand_v=mix(sand_v,mix(vec3(.255,.160,.088),vec3(.450,.310,.185),gravel_hi.b),reg*.40);
+				// Fine ripples across the wind, fading where the camera is far.
+				float ripple_v=sin(dot(m,vec2(3.1,5.2))+5.5*meadow.b+3.*far_v.a);
+				sand_v*=1.+.055*ripple_v*(1.-reg)*(1.-smoothstep(30.,60.,camera_range));
+				// A little scrub keeps to the damp ground by the water.
+				float damp_v=1.-smoothstep(.45,1.05,h+.5*(far_v.a-.5));
+				land=mix(land,sand_v,land_dress.x*bare_v*(1.-.42*damp_v*smoothstep(.40,.66,tufts.g*.6+meadow.b*.4)));
+				float bed_v=.5+.27*sin(h*5.1+4.6*far_v.a+2.2*meadow.b)+.23*sin(h*13.7+7.4*far_v.b+3.1*loam);
+				bed_v=mix(.5,bed_v,.45+.55*smoothstep(.36,.62,far_v.b));
+				vec3 mesa=mix(vec3(.300,.128,.062),vec3(.560,.300,.150),bed_v)*(.62+.62*gravel_hi.b);
+				land=mix(land,mesa,land_dress.x*smoothstep(.36,.74,slope)*smoothstep(.25,.5,h)*.80);
+				// A road trodden by many feet: dark packed ground, two ruts, pale sand blown to its sides.
+				if(old_roads){
+					vec2 way_v=textureLod(old_road,(m*2.+vec2(256.5,128.5))/vec2(512.,256.),0.).rg;
+					if(way_v.x<.99){
+						// In half widths of the road. Its edge is frayed, sand has drifted over it in places;
+						// the two ruts keep to its line and come and go.
+						float off_v=way_v.x*3.6+1.1*(meadow.b-.5)+.9*(far_v.a-.5)+.6*(tufts.g-.5);
+						float worn_v=way_v.y*bare_v*(1.-.25*smoothstep(.54,.70,.6*far_v.g+.4*meadow.r));
+						float bed=1.-smoothstep(.50,1.70,off_v);
+						float rut=(1.-smoothstep(.06,.24,abs(way_v.x*3.6+.16*(meadow.b-.5)-.46)))*smoothstep(.30,.62,.5*tufts.r+.5*far_v.b);
+						land=mix(land,vec3(.720,.560,.350)*(.86+.24*fine),(1.-smoothstep(.2,1.1,abs(off_v-1.85)))*.36*worn_v);
+						land=mix(land,mix(vec3(.215,.128,.066),vec3(.345,.220,.120),gravel_hi.b)*(1.-.30*rut),bed*.90*worn_v);
+					}
+				}
+			}
+			if(land_dress.y>0.){
+				// Black cinders, pale ash in the hollows, rust where it cooled slowly.
+				vec3 cinder_v=mix(vec3(.011,.012,.016),vec3(.050,.050,.057),.5*gravel_hi.b+.5*far_v.b);
+				float drift_v=smoothstep(.44,.66,.6*far_v.b+.4*meadow.r+.12*(fine-.5));
+				cinder_v=mix(cinder_v,vec3(.128,.128,.138)*(.72+.5*dune_hi.b),drift_v*.60*(1.-smoothstep(.3,.7,slope)));
+				cinder_v=mix(cinder_v,vec3(.085,.036,.026),smoothstep(.60,.80,.6*far_v.a+.4*loam)*.40);
+				// Some dry grass is left.
+				float grown_v=smoothstep(.56,.72,.55*meadow.b+.45*far_v.a)*(1.-smoothstep(1.2,2.2,h))*smoothstep(.34,.60,tufts.g);
+				land=mix(land,cinder_v,land_dress.y*(.97-.30*grown_v)*(1.-.14*trail));
+				// The crust on the slopes still glows in its cracks, most near the crater.
+				float near_v=1.-smoothstep(6.,17.,distance(m,landmarks.xy));
+				float hot_v=smoothstep(.50,.66,far_v.a+.34*near_v)*smoothstep(.22,.50,slope+.30*near_v)*smoothstep(.7,1.4,h);
+				float crack_v=1.-smoothstep(.0,.030+.6*pixel_depth,abs(.42*md+.36*noise(q*2.7+vec2(3.1,-1.4))+.22*noise(q*6.1+vec2(-1.7,5.2))+.08*(fine-.5)-.49));
+				land=mix(land,vec3(.012,.010,.011),land_dress.y*hot_v*(.30+.55*crack_v));
+				EMISSION+=mix(vec3(.95,.070,.006),vec3(3.1,.98,.10),crack_v*crack_v*crack_v)*land_dress.y*hot_v*crack_v*(.35+.65*eruption)*(.70+.30*sin(clock*.9+m.x*.8+m.y*.6));
+			}
+			if(land_dress.z>0.){
+				// Leaves gather in drifts, thicker where the wood stands.
+				float pile_v=smoothstep(.42,.70,.50*far_v.b+.30*meadow.r+.25*tufts.g);
+				float leaf_v=smoothstep(.40,.62,.6*tufts.b+.4*blades_hi.a);
+				vec3 fallen=mix(vec3(.300,.088,.022),vec3(.500,.250,.045),smoothstep(.35,.65,tufts.r));
+				land=mix(land,fallen*(.60+.65*blades_hi.b),land_dress.z*pile_v*(.30+.45*leaf_v)*bare_v*smoothstep(.35,.6,h));
+			}
+			if(land_dress.w>0.){
+				float moor=smoothstep(.46,.66,.55*far_v.a+.45*meadow.b)*smoothstep(.45,.8,h);
+				// Heather stands in cushions, with grass showing between them.
+				float cushion=smoothstep(.40,.60,.55*tufts.b+.45*blades_hi.a);
+				vec3 heath=mix(vec3(.070,.058,.046),vec3(.310,.128,.262),cushion)*(.62+.76*blades_hi.b);
+				land=mix(land,heath,land_dress.w*moor*(.24+.50*cushion)*bare_v);
+				float crag_v=smoothstep(.55,.74,.5*gravel_hi.a+.5*loam);
+				land=mix(land,mix(vec3(.105,.108,.112),vec3(.300,.300,.295),gravel_hi.b),land_dress.w*crag_v*.55*bare_v);
+			}
 		}
 		float track_micro=mix((blades_hi.b-.49)*.013,(dune_hi.b-.5)*.032,salt_mask);
 		track_micro=mix(track_micro,(gravel_hi.b-.5)*.011+(gravel_hi.a-.5)*.008,pebbled);
@@ -542,7 +614,7 @@
 			float exposed=smoothstep(2.22,3.54,crater)*snow;
 			land=mix(land,basalt,bed*(1.-exposed*.86));
 			float wall=1.-smoothstep(1.69,2.95,crater+md*.39);
-			float heatline=1.-smoothstep(.0,.21,abs(h-2.69+.16*(fine-.5)));
+			float heatline=1.-smoothstep(.0,.21,abs(h-2.69-crater_lift+.16*(fine-.5)));
 			float skid=atan(bowl_local.y,bowl_local.x+.0001);
 			float crease=sin(5.*skid+.87*crater+.74*md-.49*low);
 			float ledge=smoothstep(.57,.98,crease+.26*md+.127*(fine-.5));
@@ -593,7 +665,7 @@
 		// in the direction of travel. Living tips give way to the ash pass below.
 		if(meadow_kind>0 && climate.z<.42 && camera_range<26.){
 			float canopy=(1.-trail)*(1.-outcrop)*clearing*smoothstep(.39,.92,sand)
-				*(1.-smoothstep(.02,.42,climate.z))*(1.-smoothstep(14.,26.,camera_range));
+				*(1.-smoothstep(.02,.42,climate.z))*(1.-smoothstep(14.,26.,camera_range))*(1.-.9*land_dress.y);
 			vec3 push=textureLod(trample,m/vec2(256.,128.)+.5,0.).rgb;
 			vec2 sweep=(push.rg-.5)*2.*push.b;
 			float gust=breeze*(.42+.44*forest_weather.y)+.27*sin(dot(m,vec2(-.83,1.58))-forest_weather.x*2.35);
@@ -614,10 +686,11 @@
 		// Travel across the islands with the prevailing wind. Keep cloud
 		// shade broad and tint it blue without flattening the local normals.
 		vec2 cloud_drift=m*.0201+vec2(.0041,.0014)*t;
-		vec2 cover=textureLod(overcast,cloud_drift,1.44).rg;
-		float shade=smoothstep(.33,.68,cover.x*.81+cover.y*.19);
+		vec2 cover=textureLod(overcast,cloud_drift,1.44+2.4*land_dress.x).rg;
+		// On bare sand a blue shade with a firm edge looks like a stain.
+		float shade=smoothstep(.33-.13*land_dress.x,.68+.14*land_dress.x,cover.x*.81+cover.y*.19);
 		float bright=(1.-climate.x)*(1.-.59*climate.w);
-		land*=mix(vec3(1.),mix(vec3(1.185,1.115,1.02),vec3(.616,.743,.926),shade),bright);
+		land*=mix(vec3(1.),mix(vec3(1.185,1.115,1.02),mix(vec3(.616,.743,.926),vec3(.90,.83,.78),land_dress.x),shade),bright);
 		float rugged=mineral_mask*(1.-snow);
 		float micro=track_micro*(1.-snow)*(.16+.84*polish);
 		// Magnified, the height maps would show their texels: hand over to slopes.

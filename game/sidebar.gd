@@ -4,6 +4,7 @@ extends RefCounted
 # Commands still run immediately. A quick tap animates through one complete
 # down/up stroke, and keeping a button held leaves the mechanism depressed.
 const A=preload("res://catalogue.gd")
+const GateView=preload("res://net/gate_view.gd")
 const PAPER=Color("ffdc7f")
 const FAWN=Color("fff0b0")
 const INK=Color("3b1005")
@@ -117,11 +118,11 @@ func command(id):
 	if A.ACTIONS.has(id):
 		var stage="armed"
 		if g.armed==id:stage="cancel"
-		elif g.can_arm(id)!="":stage="deny"
+		elif g.shows(id)!="":stage="deny"
 		elif A.ACTIONS[id].kind in ["train","order"]:stage="confirm"
 		result(id,stage)
 		return
-	if id=="hero" and (g.respawn>0. or g.leader==null):result(id,"deny")
+	if id=="hero" and (g.respawn>0. or g.leader==null) or id in ["all","builders"] and h.fallen():result(id,"deny")
 func tap(id):
 	touched=id
 	stroke=1.
@@ -134,10 +135,10 @@ func shortcut(e):
 		return
 	if e.keycode==KEY_F2:
 		tap("deck"+str(A.advance(g.page_index,g.expedition)))
-	elif e.keycode>=KEY_1 and e.keycode<=KEY_9:
-		var page=4 if e.ctrl_pressed and e.shift_pressed else (1 if e.ctrl_pressed else (2 if e.shift_pressed else (3 if e.alt_pressed else 0)))
-		var row=A.items(page,g.expedition)
-		var k=int(e.keycode-KEY_1)
+	elif A.digit(e)>=0:
+		var page=A.key_page(e,g.page_index)
+		var row=A.items(page,g.expedition) if page>=0 else []
+		var k=A.digit(e)
 		if k<row.size():tap(row[k])
 	elif e.keycode in [KEY_SPACE,KEY_H,KEY_F,KEY_G,KEY_J,KEY_Y,KEY_K]:
 		var tag={KEY_SPACE:"home",KEY_H:"hero",KEY_F:"all",KEY_G:"oracle",KEY_J:"scout",KEY_Y:"objective",KEY_K:"builders"}[e.keycode]
@@ -374,11 +375,14 @@ func at_oracle():
 func navigation():
 	if g.respawn<=.0:meters.erase("revive")
 	var all0=h.army_selected(g)
-	for j in 4:
+	var places=3 if g.shared else 4 # the Basin is closed in a match with others
+	var wide=207./places
+	for j in places:
 		var id=["home","hero","all","oracle"][j]
-		var r=Rect2(12+j*51.75,160,51.75,55)
+		var r=Rect2(12+j*wide,160,wide,55)
 		var focus=(j==1 and g.chosen.size()==1 and g.chosen[0].hero) or (j==2 and all0) or (j==3 and at_oracle())
 		if id=="oracle" and r.has_point(h.cursor):h.hint="oracle"
+		var shut=j in [1,2] and h.fallen()
 		var hot=heat(id)
 		var down=pressure(id)
 		wash(id,r.grow(-2))
@@ -389,8 +393,8 @@ func navigation():
 			bar("revive",mid-18,187,36,2,1.-g.respawn/14.,BLUE)
 		else:
 			var p=Vector2(mid,177+down*1.8-hot)
-			mark(id,p,29+2.*(hot-down))
-		h.label(h.strong,["Home","Hero","Army","Basin"][j],mid,207,16,INK,1,48)
+			mark(id,p,29+2.*(hot-down),Color("80503b8f") if shut else Color.WHITE)
+		h.label(h.strong,["Home","Hero","Army","Basin"][j],mid,207,16,quiet_ink() if shut else INK,1,48)
 		if focus:accent(mid,212,34,Color("842413")*gold.rim_tint)
 # Secondary labels need darker pigments as the amber face darkens.
 # The gauges keep their brighter blue and red so ownership stays distinct.
@@ -428,9 +432,10 @@ func counters():
 	if g.expedition:
 		h.buttons.append(["builders",CREW_CHIP])
 		wash("builders",CREW_CHIP)
-		var wood=g.village.wood[0]
-		mark("timber",Vector2(152 if wood>=100 else 157,309),24)
-		h.label(h.strong,wood,209,316,18,change("timber",wood,1.,INK),2,42)
+		var wood=g.village.wood[g.me]
+		var shut=h.fallen()
+		mark("timber",Vector2(152 if wood>=100 else 157,309),24,Color("80503b8f") if shut else Color.WHITE)
+		h.label(h.strong,wood,209,316,18,quiet_ink() if shut else change("timber",wood,1.,INK),2,42)
 	else:h.label(h.strong,"People",49,316,17,INK)
 
 func spell_tabs():
@@ -481,10 +486,17 @@ func pages():
 	if magic:spell_tabs()
 	else:
 		if items.size()==2:rule(497)
+		elif items.size()==3:
+			for y in [453,540]:rule(y)
+		elif items.size()==9:
+			for y in [453,540]:rule(y)
+			for x in [80,149]:
+				h.rect(x,375,1,243,Color(RULE,.55))
+				h.rect(x+1,375,1,243,Color(BUTTER,.78))
 		elif items.size()>6:
 			for y in [431,496,561]:rule(y)
-			h.rect(115,375,1,245,Color(RULE,.55))
-			h.rect(116,375,1,245,Color(BUTTER,.78))
+			h.rect(115,375,1,181 if items.size()==7 else 245,Color(RULE,.55))
+			h.rect(116,375,1,181 if items.size()==7 else 245,Color(BUTTER,.78))
 		else:
 			for y in [453,540]:rule(y)
 			h.rect(115,375,1,159 if items.size()==5 else 243,Color(RULE,.55))
@@ -497,8 +509,8 @@ func card(id,i):
 	var active=g.armed==id
 	if h.hit(id,r,h.cursor):h.hint=id
 	h.buttons.append([id,r])
-	var locked=h.campaign.restriction(id)!=""
-	var usable=!locked and g.can_arm(id)==""
+	var locked=h.lock_on(id)!=""
+	var usable=!locked and g.shows(id)==""
 	var timer=g.ready_time[id]
 	var ready=recharge(id,timer,usable)
 	var hot=heat(id)
@@ -527,7 +539,7 @@ func card(id,i):
 			h.pip(mid-Vector2(0,6),6.5,Color("ffde89"))
 		mark(rune,paint,size0,Color(tint,tint.a*(.46+.54*pane)))
 		if active:col=BUTTER
-		if item.kind=="spell":h.Worship.seal(h,id,mid,seal_size)
+		if item.kind=="spell" and !h.fallen():h.Worship.seal(h,id,mid,seal_size)
 		cost_y=mid.y+(22. if timer>0. else 24.)*seal_size
 	else:
 		var short_list=r.size.y>100
@@ -553,8 +565,11 @@ func card(id,i):
 		h.label(h.strong,item.title,cx,label_y,18 if short_list else (15 if dense else 16),col,1,r.size.x-9)
 		cost_y=r.position.y+(105 if short_list else (61 if dense else 75))
 	var lack=Color("ffbaa1") if active else RED.lerp(Color("690a04"),gold.shade)
+	var told=g.mage.note(g.me) if id=="mage" and g.mage and !locked else ""
 	if locked:
 		h.campaign.latch(Vector2(cx,cost_y-6),INK)
+	elif told!="":
+		h.label(h.strong,told,cx,cost_y,14,col if told=="1 of 1" else lack,1,r.size.x-9)
 	elif timer>0:
 		h.label(h.strong,str(ceili(timer))+"s",cx,cost_y,13 if !wide else 15,lack,1,32 if !wide else 50)
 		var fraction=clampf(1.-timer/maxf(.1,item.cool),.0,1.)
@@ -569,7 +584,7 @@ func card(id,i):
 		var price=g.light_cost(id)
 		h.label(h.strong,price,cx-17,cost_y,14,lack if !g.testing and g.mana<price else (Color("0d5a3a") if price<item.light and !active else col),1)
 		mark("timber",Vector2(cx+10,cost_y-5),16)
-		h.label(h.strong,item.wood,cx+30,cost_y,14,lack if !g.testing and g.village.wood[0]<item.wood else col,1)
+		h.label(h.strong,item.wood,cx+30,cost_y,14,lack if !g.testing and g.village.wood[g.me]<item.wood else col,1)
 	elif item.light:
 		if wide:mark("light",Vector2(cx-13,cost_y-5),16)
 		h.label(h.strong,item.light,cx+7 if wide else cx,cost_y,14,lack if !g.testing and g.mana<item.light else col,1)
@@ -601,31 +616,36 @@ func gate_marks(mark):
 	# Gates stay individually accessible in the Long Tide scoreboard.
 	var name=g.gates[mark].name if mark>=0 else ""
 	var selected=-1
+	var top=756 if g.shared else 751
 	for i in g.gates.size():
 		var gate=g.gates[i]
 		var id=gate.name.to_lower()
-		var r=Rect2(23+i*46,751,46,54)
-		var c=r.get_center()
+		var pitch=46. if g.gates.size()<5 else (37. if g.gates.size()==5 else 186./g.gates.size())
+		var r=Rect2(23+i*pitch,top,pitch,805-top)
+		var c=Vector2(r.get_center().x,778)
 		if r.has_point(h.cursor):name=gate.name;selected=i
 		wash(id,r.grow(-1))
 		h.buttons.append([id,r])
 		var color=BLUE if gate.v>.01 else (RED if gate.v<-.01 else Color("8c4c26"))
 		var pos=c-Vector2(0,5)
-		gold.gate_pip(pos,gate.own)
+		h.gate_pip(pos,gate)
 		# Match the ring on the chart. The mark identifies the current
 		# objective while the center and its gauge keep showing ownership.
 		if i==mark:
 			h.brush.draw_arc(pos,14.,.0,TAU,32,Color(INK,.76),3.,true)
 			h.brush.draw_arc(pos,14.,.0,TAU,32,BUTTER*gold.rim_tint,1.8,true)
 		if gate.fight:h.marked(pos,14.,RED)
-		bar(id,c.x-14,c.y+14,28,3,absf(gate.v),color)
-	var label0=name+" gate"
+		if g.shared and gate.side>0:color=g.tribes.color(gate.row if gate.row>=0 else g.tribes.side.find(gate.side))
+		bar(id,c.x-minf(14.,pitch*.5-1.),c.y+14,minf(28.,pitch-2.),3,gate.w if g.shared else absf(gate.v),color)
+	var label0=name+" gate" if name!="" else "Gates"
 	if selected>=0 and selected!=mark:
-		var team=g.gates[selected].own
-		label0=name+("    /    Ours" if team>0 else ("    /    Rival" if team<0 else "    /    Open"))
-	var r=Rect2(13,679,205,36)
+		label0=name+"    /    "+g.tribes.holder(g.gates[selected])
+	var r=Rect2(13,679,205,44 if g.shared else 36)
 	wash("objective",r.grow(-1))
 	h.buttons.append(["objective",r])
+	if g.shared:
+		GateView.heading(h,selected,h.label,h.strong,INK,blue_ink())
+		return
 	h.label(h.strong,label0,115,705,20,INK,1,190)
 # The story follows the party, even on chapters with no fighting at gates.
 # Leave gate ownership and individual camera shortcuts in the Views drawer.
@@ -671,8 +691,9 @@ func objective():
 	if opened:
 		gates()
 		var y=768 if g.expedition else 741
-		option("basin",Rect2(12,y,103,39),"Basin")
-		option("scout",Rect2(115,y,103,39),"Scout")
+		if !g.shared:
+			option("basin",Rect2(12,y,103,39),"Basin")
+			option("scout",Rect2(115,y,103,39),"Scout")
 	elif h.campaign.mission:chapter_route()
 	elif !g.expedition:
 		gates()
@@ -683,11 +704,17 @@ func objective():
 		h.label(h.strong,h.stamp(maxf(0,g.next_wave-g.elapsed)),209,794,18,warning_ink() if g.next_wave-g.elapsed<12 else INK,2)
 	elif g.tide:
 		var tide=g.tide
-		gate_marks(tide.mark)
+		gate_marks(tide.mark if !g.shared else -1)
+		if g.shared:
+			standing_line()
+			return
 		var title0="Next wins" if tide.extra else ("Final tide" if tide.turns+1>=tide.LAST else "First to %d"%tide.GOAL)
 		h.label(h.strong,str(tide.score[0]),36,739,23,blue_ink(),1,33)
 		h.label(h.strong,title0,115,736,17,INK,1,112)
 		h.label(h.strong,str(tide.score[1]),195,739,23,Color("b20a00").lerp(Color("590505"),gold.shade),1,33)
+
+# People and gates of every tribe of the match.
+func standing_line():GateView.table(h,h.label,h.strong,INK,quiet_ink(),INK)
 
 func key_rows(spare):
 	if spare>=76:h.orders.key_list(802.,spare)
@@ -709,7 +736,7 @@ func controls(spare):
 		var active=g.armed=="campfire" if fire else opened
 		var hot=heat(id)
 		var down=pressure(id)
-		var bad=fire and !active and A.ACTIONS.has(id) and g.can_arm(id)!=""
+		var bad=fire and !active and A.ACTIONS.has(id) and g.shows(id)!=""
 		var tint=Color("93563ed1") if bad else Color.WHITE
 		var center=r.get_center()+Vector2(0,down*1.8-hot-9)
 		h.buttons.append([id,r])

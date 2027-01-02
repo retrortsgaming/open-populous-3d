@@ -207,7 +207,7 @@ func leave():
 		v.valley.stand(u)
 	v.valley.send_on()
 	var c=hull()
-	if c and g.fleet.current==c.id:g.fleet.deselect()
+	if c:g.fleet.unpick(c)
 
 func target():
 	var c=hull()
@@ -255,7 +255,7 @@ func wake():
 	var art=g.climate.draw_asset("skiff",Vector2.ZERO,1.,.0,false,.098)
 	art.reparent(boat,false)
 	art.transform=Transform3D(Basis.IDENTITY.scaled(Vector3(1.3,1.15,1.7)),Vector3.ZERO)
-	art.get_child(0).set_instance_shader_parameter("reef",1.)
+	preload("res://sailcloth.gd").show(art.get_child(0),.0)
 	nodes.append(boat)
 	lamp=_lamp(6.5,.15,3.4)
 	for i in 2:pair.append(_lamp(4.6,.11,1.5))

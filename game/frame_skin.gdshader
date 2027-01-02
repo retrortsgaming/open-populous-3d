@@ -1,5 +1,6 @@
 shader_type spatial;
 render_mode cull_disabled;
+#include "res://land_air.gdshaderinc"
 
 // Reuse the construction mesh unchanged. Craft records two banks of
 // timber in one non-indexed triangle list. The split falls between
@@ -82,4 +83,5 @@ void fragment() {
 	EMISSION=vec3(1.,.207,.018)*blaze*(.63+.18*sin(age*12.6+a*11.))*(1.+.39*climate.x);
 	ROUGHNESS = mix(.87,.41,state.w);
 	SPECULAR = .155;
+	EMISSION+=land_air(VERTEX,VIEW,VIEW_MATRIX);
 }

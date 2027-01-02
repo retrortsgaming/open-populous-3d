@@ -65,6 +65,9 @@ func rebuild(area):
 		if !lane[2]:continue
 		for cell in lane[0]:
 			if scan.has_point(cell):bank[cell.x-scan.position.x+(cell.y-scan.position.y)*row]=1
+	# No boat floats on molten rock.
+	for cell in w.lava:
+		if scan.has_point(cell):bank[cell.x-scan.position.x+(cell.y-scan.position.y)*row]=1
 	var displacements=PackedInt32Array()
 	for o in INSET:displacements.append(o.x+o.y*row)
 	for y in range(area.position.y,area.end.y):
@@ -208,7 +211,7 @@ func shore(q,r,origin=null,waterside=false,walk=null,exclude=[],hover_only=false
 		if taken:continue
 		var extra=origin.distance_to(port.sea)*.074 if origin!=null else 0.
 		var cost=d+extra
-		if hover_only and cost<=lowest:
+		if hover_only and cost<=lowest and (want==null or want.call(port)):
 			if first==null or cost<lowest or k.y<first.key.y or (k.y==first.key.y and k.x<first.key.x):
 				first=port
 				lowest=cost

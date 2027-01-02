@@ -22,7 +22,7 @@ const BEDS={"weather_sd_woodland1":"bed_leaves","weather_sd_lull1":"bed_valley",
 # Moving or listener-wide loops. One bus each, silent and stopped until fed.
 const LAYERS={"bat_mid":.56,"bat_near":.64,"bat_roar":.58,"bat_far":1.25,
 	"amb_village_day":.19,"amb_village_night":.17,"amb_shore_night":.17,"amb_harbour":.17,"amb_snow_hush":.13,"amb_ash":.12,"amb_summit":.14,
-	"mood":.14,"hull_burn":.30,"oars_quiet":.24,"vigil_hum":.22,"sermon_talk":.23}
+	"mood":.14,"hull_burn":.30,"mage_fly":.58,"oars_quiet":.24,"vigil_hum":.22,"sermon_talk":.23}
 # Shared room for the new one-shots: family -> [gap, most in a window, window].
 const FAMILY={"moment":[1.35,4,11.],"cry":[7.,2,24.],"voicefall":[1.15,5,11.],"mg":[.045,9,3.2],"lamp":[.25,5,2.6],"stone45":[.4,3,4.],
 	"story45":[.05,6,3.],"store45":[1.,2,4.],"ember45":[.17,5,2.4],"bell45":[1.2,2,6.],"small45":[.12,5,2.6],"ui45":[.06,4,1.6],"wolf_fight":[.05,12,3.]}
@@ -131,7 +131,7 @@ func loops(id):
 	return id.begins_with("amb_") or id.begins_with("bed_") or id.begins_with("bat_") or id in ["rain","hive","bonfire","hull_burn","oars_quiet","vigil_hum","sermon_talk"]
 
 func family(n):
-	if n.begins_with("mg_"):return "mg"
+	if n.begins_with("mg_") or n.begins_with("mage_"):return "mg"
 	return COMMON.get(n,"")
 
 func reset():

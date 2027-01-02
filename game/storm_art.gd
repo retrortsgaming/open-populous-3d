@@ -47,7 +47,7 @@ static func prepare_templates():
 		noise_map=ImageTexture.create_from_image(field)
 		templates.body=grid(104,58,1,true)
 		templates.shade=grid(32,32)
-		templates.air=grid(48,22,4)
+		templates.air=grid(64,34,4)
 		templates.bits=carried_mesh()
 		templates.contacts=contact_mesh()
 		templates.foam=grid(1,5,754)
@@ -151,7 +151,7 @@ func create(z):
 		warning.set_shader_parameter("axis",z.dir)
 		warning.set_shader_parameter("breadth",z.r)
 		warning.set_shader_parameter("travel",z.travel)
-		warning.set_shader_parameter("enemy",z.side==1)
+		warning.set_shader_parameter("enemy",g.tribes.foe(z.side))
 		v.notice=warning
 		v.mark=surface(parent,templates.path,warning)
 		v.mark.position=w.spot(z.start+z.dir*(z.travel*.5))
@@ -214,13 +214,15 @@ func update(z,v):
 		v.shade.set_shader_parameter("blocked",z.blocked)
 		v.bits.set_shader_parameter("blocked",z.blocked)
 	if !v.obj.visible:return
-	var remaining=z.life-z.age
+	# The rules move forty times a second. The wind turns with every drawn frame.
+	var age=z.age if wet else maxf(.0,z.age-.025+clampf(g.step_bank,.0,.025))
+	var remaining=z.life-age
 	var power=smoothstep(.0,.74,z.age)*smoothstep(.0,.95,remaining)
 	v.lamp.light_energy=g.fx.test_gain*power*(1.72 if wet else .72)
 	v.lamp.position=up*(1.08 if wet else .73)
 	for m in [v.mat,v.bits,v.shade]:
 		if (wet or m!=v.mat) and g.water:g.water.upload(m,g.elapsed)
-		m.set_shader_parameter("phase_time",z.age)
+		m.set_shader_parameter("phase_time",age)
 		m.set_shader_parameter("left",remaining)
 		m.set_shader_parameter("anchor",z.p)
 		if m!=v.shade:m.set_shader_parameter("climate",g.climate.state)

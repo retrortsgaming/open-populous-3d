@@ -9,6 +9,7 @@ uniform sampler2D crowns : repeat_enable,filter_linear;
 uniform vec4 hull_core[12];
 uniform vec4 hull_axis[12];
 uniform vec4 hull_frame[12];
+uniform vec3 hull_dye[12];
 uniform int hull_count=0;
 uniform sampler2D grain_table : repeat_enable,filter_linear;
 uniform sampler2D overcast : repeat_enable,filter_linear_mipmap;
@@ -25,6 +26,10 @@ uniform vec4 landmarks=vec4(-40.,3.,92.,0.);
 uniform float domain=1.;
 uniform float reflection_curve=.0118;
 uniform vec3 turf_tint=vec3(1.);
+// Shared maps: what covers the country. Sand, ash, fallen leaves, heather.
+uniform vec4 land_dress=vec4(0.);
+uniform sampler2D old_road : repeat_enable,filter_linear,hint_default_white; // caravan roads of a shared desert map (net/old_roads.gd)
+uniform bool old_roads=false;
 uniform float clock;
 uniform int meadow_kind=0;
 uniform sampler2D trample : filter_linear,repeat_disable,hint_default_black;
@@ -50,6 +55,7 @@ uniform vec4 magma;
 uniform vec2 marsh;
 uniform vec4 climate;
 uniform float eruption;
+uniform float crater_lift=0.; // a higher mountain, shared maps "lift"
 uniform float spring;
 // A story scene on a rocky top: turf within this place (x, y, .45 x radius).
 uniform vec3 lawn=vec3(0.,0.,-99.);
@@ -70,8 +76,31 @@ uniform float outside=0.;
 uniform float soak=0.;
 uniform vec3 wet_sky=vec3(.24,.30,.34);
 #endif
+#ifdef PLOT_GLAZE
+// The soft green of before (look build_holo off): the picture that goes, the one
+// that comes, and the corner of each on the map.
+uniform sampler2D plots_old:filter_linear,repeat_disable,hint_default_black;
+uniform sampler2D plots_new:filter_linear,repeat_disable,hint_default_black;
+uniform vec4 plots_at=vec4(0.);
+uniform float plots_span=256.;
+uniform float plots_blend=1.;
+uniform float plots_level=0.;
+float plot_light(sampler2D plots,vec2 at){
+	at.x-=plots_span*round((at.x-32.)/plots_span);
+	vec2 uv=(at*4.+.5)/256.;
+	// Four looks a little apart take the steps out of the quarter metres.
+	vec2 e=vec2(.42,.17)/256.;
+	return .25*(texture(plots,uv+e).r+texture(plots,uv-e).r+texture(plots,uv+vec2(-e.y,e.x)).r+texture(plots,uv+vec2(e.y,-e.x)).r);
+}
+#else
+#include "res://build_light.gdshaderinc"
+#endif
 uniform vec2 sites[20];
 uniform int site_count=0;
+// In a shared match: where the way from each site leads.
+uniform vec2 yards[20];
+uniform bool yard_ways=false;
+varying vec2 stir_there; // tidefield.gdshaderinc, stir_near_by()
 varying vec3 rise;
 varying float displacement;
 varying vec2 coastline;
@@ -122,7 +151,7 @@ vec4 banks(vec2 m,vec3 normal,vec3 east,vec3 south,vec3 ray,float wobble){
 	stone*=1.-.75*climate.x-.18*climate.w;
 	return vec4(stone,cover*(1.-smoothstep(6.,14.,hit)));
 }
-vec4 keel(vec3 point,vec3 ray,vec4 centre,vec4 beam,vec4 rig,float hdist,float ripple0,float combing){
+vec4 keel(vec3 point,vec3 ray,vec4 centre,vec4 beam,vec4 rig,vec3 dye,float hdist,float ripple0,float combing){
 	vec3 delta=point-centre.xyz;
 	if(dot(delta,delta)>38.)return vec4(.0);
 	float opacity=length(rig.xyz);
@@ -169,6 +198,7 @@ vec4 keel(vec3 point,vec3 ray,vec4 centre,vec4 beam,vec4 rig,float hdist,float r
 			float hem=min(luff,min(foot,rim));
 			float cloth=smoothstep(-.032,.038,hem);
 			vec3 blue=beam.w>.0?vec3(.025,.092,.369):vec3(.414,.034,.018);
+			if(dye.g>.0001)blue=dye*.42;
 			float mark=length((local-vec2(-.114,.029))*vec2(5.1,4.78));
 			float silk=(1.-smoothstep(.01,.051,hem))*.58;
 			float curve0=1.-smoothstep(.07,.38,abs(mark-.417));
@@ -227,8 +257,12 @@ void vertex(){
 		blanket*=1.-smoothstep(.35,.75,laid.a);
 	}
 	vec4 wave_field=tide_field(u,h);
+	// The sea throws no shadow worth its price: there it just lies lower than any trough.
+	vec4 stir=IN_SHADOW_PASS?vec4(stir_num>0&&h<-.002?-.35:0.):stir_field(u,h);
 	rise=wave_field.yzw;
-	displacement=wave_field.x;
+	stir_there=IN_SHADOW_PASS?vec2(0.,1.):stir_near_by(u,h);
+	// Their slope is worked out for every pixel, in sea_stir.gdshaderinc.
+	displacement=wave_field.x+stir.x;
 	VERTEX=u*(tide_radius+max(h,0.)+blanket+displacement);
 }
 // Resolve the nearest four stamp centres, never bilinearly join neighbours.
@@ -528,6 +562,29 @@ void fragment(){
 		float lamp0=texture(night_lights,(m+.25)/vec2(256.,128.)+.5).r;
 		float glow0=lamp0*lamp0*.52+lamp0*.17;
 		EMISSION+=vec3(1.,.40,.095)*glow0*outside*smoothstep(.12,.92,dark+.55*band);
+	}
+#endif
+#ifdef PLOT_GLAZE
+	if(plots_level>.001){
+		float plot=mix(plot_light(plots_old,m-plots_at.xy),plot_light(plots_new,m-plots_at.zw),plots_blend);
+		float edge=smoothstep(.04,.30,plot)*(1.-smoothstep(.34,.80,plot))*plots_level;
+		plot=smoothstep(.02,.72,plot)*plots_level;
+		// Water is bright by itself.
+		float calm_sea=mix(.42,1.,smoothstep(-.05,.10,h));
+		plot*=calm_sea;edge*=calm_sea;
+		float grey=dot(ALBEDO,vec3(.30,.59,.11));
+		float lush=smoothstep(.04,.34,(ALBEDO.g-ALBEDO.b)/max(ALBEDO.g,.02));
+		ALBEDO=mix(ALBEDO,vec3(.130,.600,.250)*(.52+1.25*grey),min(.72,plot*mix(.42,.56,lush)+edge*mix(.14,.26,lush)));
+		EMISSION+=vec3(.022,.108,.046)*(plot*mix(1.,1.30,lush)+edge*mix(.95,1.60,lush))*mix(1.,.36,climate.x)*mix(1.,.62,dusk);
+	}
+#else
+	if(plots_level+plots_ring.w>.001){
+		vec4 coat;
+		vec3 shine;
+		vec3 glass;
+		plot_light(m,h,ALBEDO,VIEWPORT_SIZE.y,-VERTEX.z,-VERTEX.z*2./(PROJECTION_MATRIX[1][1]*VIEWPORT_SIZE.y),climate.x,dusk,climate.z,coat,shine,glass);
+		ALBEDO=mix(ALBEDO*glass,coat.rgb,coat.a);
+		EMISSION=EMISSION*(1.-.8*coat.a)+shine;
 	}
 #endif
 	float limb=pow(1.-clamp(dot(normalize((VIEW_MATRIX*vec4(p,0.)).xyz),VIEW),0.,1.),4.);

@@ -531,7 +531,7 @@ static func over_land(w,eye:Vector3,at:Vector3)->bool:
 static func keep_fires(c,p:Vector2,town:Dictionary):
 	var again=func():
 		if c.dead or !town.on or !is_instance_valid(c.g.climate):return
-		c.g.climate.light_lamps(.0,c.g.elapsed+c.t,p,1.,c.mood[0],false,false)
+		c.g.climate.light_lamps(.0,c.g.elapsed+c.t,p,1.,c.mood[0],false)
 		Way.halos(c)
 	while c.running() and town.on:
 		# After the weather of this frame has had its say.

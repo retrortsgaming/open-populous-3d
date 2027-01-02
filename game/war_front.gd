@@ -133,12 +133,18 @@ func target():
 	var bank=w.nearest(post,8)
 	return w.CROWN if bank==null else bank
 
+# The last sector is won by holding Crown for so long. When it has gone on for
+# LONG, being there and not being outnumbered is enough, and after LAST being there is.
+const SECURE=14
+const LONG=130
+const LAST=180
 func status():
 	if won():return "Crown is safe"
 	var n=wave()
 	if n==0:return ""
 	if n==3 and !_led():return "Navigator to Crown"
-	if _row().has("counter"):return "Break the line"
+	if n==3 and _row().get("secure",0)>0:return "Holding Crown %d of %d s"%[mini(SECURE,_row().secure/HZ),SECURE]
+	if _row().has("counter"):return "Attack at the marker"
 	var names=["North ridge","South pass","West road"] if chapter==8 else ["South pass","North ridge","East gate"]
 	return "%s   %d/3"%[names[n-1],n]
 
@@ -611,13 +617,16 @@ func _strategy(row,now):
 		# Any beaten survivors visibly retreat to their own village.
 		if age>=(arrivals.back()+23)*HZ:
 			if led and cover>=pressure:_counter(row)
-			var dominant=cover>=8 and cover>=pressure*2 and pressure<=12
-			if led and dominant and tally[5]<=maxi(24,cover):
-				row.secure=row.get("secure",0)+20
-				if row.secure>=14*HZ:
+			var dominant=cover>=8 and cover>=pressure*2 and pressure<=12 and tally[5]<=maxi(24,cover)
+			if age>=LONG*HZ:dominant=dominant or cover>=pressure
+			if age>=LAST*HZ:dominant=true
+			if led and dominant:
+				row.secure=mini(SECURE*HZ,row.get("secure",0)+20)
+				if row.secure>=SECURE*HZ:
 					_finish(row)
 					return
-			else:row.secure=0
+			# One bad moment does not take back everything.
+			elif row.get("secure",0)>0:row.secure=maxi(0,row.secure-10)
 	_relief(row,now,counts,cover,pressure)
 
 func step(_dt=.025):

@@ -9,7 +9,7 @@ const PACKETS=4096
 const LIMIT=6
 const FIRST=1
 const LAST=1<<31
-var shore=PackedInt64Array()
+var shore:PackedInt64Array=PackedInt64Array()
 var components:Array[PackedInt64Array]=[]
 func _init():
 	reset()
@@ -38,37 +38,38 @@ func open(cell:Vector2i)->bool:
 
 func blocked(a:Vector2i,b:Vector2i)->bool:
 	if components.is_empty():return false
-	var i=packet(a.x,a.y)
-	var j=packet(b.x,b.y)
-	var sa=1<<(a.x&31)
-	var sb=1<<(b.x&31)
+	var i:int=packet(a.x,a.y)
+	var j:int=packet(b.x,b.y)
+	var sa:int=1<<(a.x&31)
+	var sb:int=1<<(b.x&31)
 	for region in components:
-		var first=(region[i]&sa)!=0
-		var second=(region[j]&sb)!=0
+		var first:bool=(region[i]&sa)!=0
+		var second:bool=(region[j]&sb)!=0
 		if first or second:return first!=second
 	return false
 
+# Also runs on a worker (build_glow.gd), so every value has its type, see plots.gd.
 func remember(origin:Vector2i):
-	var source=packet(origin.x,origin.y)
-	var seed=1<<(origin.x&31)
+	var source:int=packet(origin.x,origin.y)
+	var seed:int=1<<(origin.x&31)
 	if (shore[source]&seed)==0:return
 	for region in components:
 		if region[source]&seed:return
-	var reached=PackedInt64Array()
+	var reached:PackedInt64Array=PackedInt64Array()
 	reached.resize(PACKETS)
 	var stack:Array[int]=[source]
 	reached[source]=seed
 	while not stack.is_empty():
 		var i:int=stack.pop_back()
-		var row=reached[i]
-		var east=shore[i]
+		var row:int=reached[i]
+		var east:int=shore[i]
 		# A single run of set bits is entirely reachable from any
 		# admitted bit. Adding its lowest bit carries past the last one.
 		if row==east or (east & (east+(east & -east)))==0:
 			row=east
 		else:
-			var west=east
-			var step=1
+			var west:int=east
+			var step:int=1
 			while step<32:
 				row|=((row<<step)&east)|((row>>step)&west)
 				east&=east<<step
@@ -76,7 +77,7 @@ func remember(origin:Vector2i):
 				step<<=1
 		reached[i]=row
 		# Enter adjacent rows only through open, newly reached bits.
-		var fresh=row&shore[i-16]&~reached[i-16]
+		var fresh:int=row&shore[i-16]&~reached[i-16]
 		if fresh:
 			reached[i-16]|=fresh
 			stack.append(i-16)

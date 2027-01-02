@@ -84,7 +84,7 @@ func available(a):
 	return !g.combat.find_unit(a)
 
 func receptive(a,b):
-	if !b or b.team==a.team or b.role not in SOLDIERS or b.ward:return false
+	if !b or g.tribes.is_ally(b.team,a.team) or b.role not in SOLDIERS or b.ward:return false
 	# A visiting guide may wait between two walks. Both armies' regular
 	# fighters and their allied companies can still change allegiance.
 	if b.get("mustered",false) and !b.has("front"):return false
@@ -107,7 +107,9 @@ func line(a,b):
 func room(side):
 	# A change of allegiance uses no training slot. Respect the hard cap
 	# and leave space reserved for recruits and a returning Navigator.
-	if !side:return g.player_count+g.training.size()+int(g.respawn>.0)<96
+	if g.tribes.led(side):
+		var home=g.tribes.tribe(side)
+		return home.player_count+home.training.size()+int(home.respawn>.0)<96
 	var count=0
 	if g.tide and g.tide.rival:
 		var plan=g.tide.rival.s
@@ -120,7 +122,7 @@ func choose(a):
 	var best=null
 	var rank=REACH*REACH
 	for b in g.units:
-		if a.team==b.team or taken.has(b.id):continue
+		if g.tribes.is_ally(a.team,b.team) or taken.has(b.id):continue
 		var d=a.p.distance_squared_to(b.p)
 		if d>rank or (d==rank and best and best.id<b.id):continue
 		if !receptive(a,b) or !line(a,b):continue
@@ -191,6 +193,7 @@ func welcome(a,b):
 	for group in g.groups.values():group.erase(b)
 	b.lit=.0
 	b.halo.visible=false
+	var left=g.tribes.root(b)
 	b.erase("home_team")
 	b.team=side
 	b.raid=false
@@ -209,7 +212,10 @@ func welcome(a,b):
 	b.reveal=1.35
 	# Auxiliary companies draw their rations at home, so losing one
 	# of them must never deduct a bed from the player's village.
-	if !b.get("mustered",false):g.player_count+=1 if !side else -1
+	if g.shared:
+		g.tribes.tribe(left).player_count-=1
+		g.tribes.tribe(side).player_count+=1
+	elif !b.get("mustered",false):g.player_count+=1 if !side else -1
 	b.erase("mustered")
 	b.erase("front")
 	# The C++ army keeps the addresses of a unit's fields: read them again.
@@ -217,8 +223,9 @@ func welcome(a,b):
 	g.skin(b.body,preload("res://people.gd").key(b),side)
 	g.craft.recolor(b)
 	blend_dye(b)
+	if g.shared and dyes.has(b.id):dyes[b.id].from=left
 	g.combat.idle(b,.24)
-	g.fx.burst(b.p,COLORS[side],.69,8,.46)
+	g.fx.burst(b.p,g.tribes.glow(side,COLORS),.69,8,.46)
 
 # A private copy of the existing team shader carries a short color
 # change. The unit keeps its model and pose. Never write into a shared
@@ -244,8 +251,11 @@ func dye_step(sub):
 			dyes.erase(id)
 			continue
 		var pigments=[Vector3(.016,.19,1.08),Vector3(1.06,.04,.014)] if dye.mat.get_shader_parameter("read") else [Vector3(.018,.079,.68),Vector3(1.04,.073,.028)]
+		if g.shared:
+			pigments=[pigments[0],pigments[1],g.tribes.BANNER[2],g.tribes.BANNER[3]]
+			dye.from=dye.get("from",(dye.side+1)%pigments.size())
 		var t=smoothstep(.0,1.,phase)
-		var hue=pigments[1-dye.side].lerp(pigments[dye.side],t)
+		var hue=pigments[dye.get("from",1-dye.side)].lerp(pigments[dye.side],t)
 		dye.mat.set_shader_parameter("banner",hue+Vector3(.61,.53,.27)*sin(t*PI))
 
 func step():
@@ -354,7 +364,7 @@ func paint(v,age,tail,near):
 	var level=v.level*near*(1.-smoothstep(.0,1.,tail))
 	v.root.visible=level>.003
 	if !v.root.visible:return
-	var tint=COLORS[v.side].lerp(Color("ffe39d"),.37*(1.-v.phase))
+	var tint=g.tribes.glow(v.side,COLORS).lerp(Color("ffe39d"),.37*(1.-v.phase))
 	var radius=.487+.038*(1.-v.phase)+(.142 if v.won else -.059)*smoothstep(.0,1.,tail)
 	v.mesh.clear_surfaces()
 	stroke(v,w.spot(v.p,.426),level,age,tint)

@@ -366,7 +366,7 @@ func _lamp_near():
 	return c!=null and aux("warned")==0 and her()!=null and c.p.distance_to(her().p)<11.
 func hint():
 	if _lamp_near():return "Let the light go over you. Or bring the balloon down with Hornets."
-	if hushing():return "Give no orders until they have passed. Under a Veil you may move."
+	if hushing():return "Give no orders until they have passed. In a Hiding Mist you may move."
 	if s().horn>s().clock:return "Stand beside her until she can walk again."
 	if s().reached<COMPANY:return "Bring two people to the wind reader in green. She won't walk alone."
 	return ""

@@ -24,6 +24,9 @@ func story():
 	return h.campaign.active()
 
 func draw(x,y):
+	if g.shared:
+		together(x,y)
+		return
 	# A new pause opens on the objective, the same pause keeps its page.
 	if seen!=g.tick_count:
 		seen=g.tick_count
@@ -34,7 +37,7 @@ func draw(x,y):
 	menu.shell(card)
 	var top=card.position.y
 	var left=x-W*.5
-	menu.carve(h.face,"Paused",x,top+72,46,h.PALE,1)
+	menu.carve(h.face,"Paused" if !g.shared else "Match goes on",x,top+72,46,h.PALE,1)
 	h.label(h.font,where(),x,top+102,18,h.JADE if g.testing else menu.FAINT,1,W)
 	var at=top+124
 	menu.command("pause",Rect2(left,at,W,50),"resume","Resume","Esc",true)
@@ -42,7 +45,7 @@ func draw(x,y):
 	block(Rect2(left,at,W,BLOCK))
 	at+=BLOCK+PAD
 	var saving=g.archive.writer!=null
-	pair(left,at,["save","save","Saving..." if saving else "Save game","" if saving else "Ctrl + S",g.archive.can_save()],["archive","load","Load game","Ctrl + L"])
+	pair(left,at,["save","save","Saving..." if saving else "Save game","" if saving else "Ctrl + S",g.archive.can_save()],["archive","load","Load game","Ctrl + L",!g.shared])
 	save_note(left,at+ROW+22)
 	at+=ROW+36
 	pair(left,at,["settings","settings","Settings"],["guide","guide","Field guide","?"])
@@ -50,9 +53,25 @@ func draw(x,y):
 	at+=ROW+14
 	menu.rule(x,at,W,Color(h.BRASS,.95))
 	at+=14
-	pair(left,at,["replay","replay","Restart mission" if story() else "Restart this world","R"],["campaign","campaign","Campaign"] if story() else ["play","world","New world"])
+	pair(left,at,["replay","replay","Restart mission" if story() else "Restart this world","R",!g.shared],["campaign","campaign","Campaign"] if story() else ["play","world","New world","",!g.shared])
 	at+=ROW+GAP
 	pair(left,at,["menu","menu","Main menu"],["exit","exit","Exit game"])
+
+# In a match with other people nothing stops, so nothing here saves, loads or
+# starts again.
+func together(x,y):
+	var menu=h.stone.glass
+	menu.begin("pause")
+	var card=Rect2(x-326,y-180,652,360)
+	menu.shell(card)
+	var top=card.position.y
+	var left=x-W*.5
+	menu.carve(h.face,"Match menu",x,top+72,42,h.PALE,1)
+	h.label(h.font,"The match goes on while this is open.",x,top+104,18,menu.FAINT,1,W)
+	menu.command("pause",Rect2(left,top+130,W,50),"resume","Back to the match","Esc",true)
+	pair(left,top+196,["settings","settings","Settings"],["guide","guide","Field guide","?"])
+	menu.rule(x,top+262,W,Color(h.BRASS,.95))
+	menu.command("leave_match",Rect2(left,top+282,W,ROW),"exit","Leave match")
 
 func pair(left,y,one,two):
 	for i in 2:
@@ -135,6 +154,8 @@ func current():
 		var plain=m.plain_task()
 		if plain!="":return {"title":plain,"how":m.hint(),"label":"Story step","state":m.headline(),"place":true}
 		return {"title":m.headline(),"how":m.hint(),"label":"Progress","state":m.progress(),"place":true}
+	if g.shared:return {"title":"The last tribe standing","how":"Destroy every enemy hearth, or hold every gate for %d seconds."%int(g.tide.KEEP),
+		"label":"People","state":" / ".join(g.tribes.list.map(func(t):return str(t.player_count) if t.out<.0 else "out")),"place":false}
 	if g.tide:return {"title":"Hold the "+g.gates[g.tide.mark].name+" gate","how":"Hold the marked gate when the tide turns. First to 12 wins.",
 		"label":"Score","state":"%d to %d"%[g.tide.score[0],g.tide.score[1]],"place":true}
 	return {"title":"Hold both gates","how":"Hold both gates together for %d seconds."%int(g.GOAL),
@@ -147,19 +168,20 @@ func recap():
 # The keys most used, in two columns. The settings show the same table.
 func key_table(left,y):
 	var menu=h.stone.glass
-	var table=[["Drag","Select units","Right-click","Attack move"],["Shift + click","Add units","Shift + right-click","Move only"],
-		["WASD","Pan","Q / E","Turn camera"],["Space","Home","Tab","Globe view"],["F","Select fighters","H","Navigator"],
+	var table=[["Drag","Select units","Right-click","Attack move"],["Shift + click","Add units","Shift + right-click","Add a point"],
+		["Ctrl + 1 to 9","Save group","1 to 9","Call group"],["Alt + 1 to 9","Use open page","Ctrl + right-click","Move only"],["WASD","Pan","Q / E","Turn camera"],["Space, Tab","Home, globe","F, H","Army, Navigator"],
 		(["?","Field guide"] if g.state=="pause" and task()==null else ["Y","Show objective"])+["Alt + P","Test mode"]]
 	for i in table.size():
 		for j in 2:
 			var x=left+j*251
-			h.label(h.strong,table[i][2*j],x,y+i*24,15,menu.GOLD,0,140 if j else 96)
-			h.label(h.font,table[i][2*j+1],x+(145 if j else 105),y+i*24,15,h.PALE,0,115)
+			h.label(h.strong,table[i][2*j],x,y+i*20,15,menu.GOLD,0,140 if j else 96)
+			h.label(h.font,table[i][2*j+1],x+(145 if j else 105),y+i*20,15,h.PALE,0,115)
 
 # --- Actions ---------------------------------------------------------------
 
 func action(id):
 	if id=="locate":locate()
+	elif id=="leave_match":g.lobby.ask("leave")
 	elif id.begins_with("tab_"):tab=id.trim_prefix("tab_")
 	else:return false
 	return true

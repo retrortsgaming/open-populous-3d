@@ -65,11 +65,14 @@ func rule(y):
 func navigation():
 	if g.respawn<=.0:meters.erase("revive")
 	var all0=h.army_selected(g)
-	for j in 4:
+	var places=3 if g.shared else 4 # the Basin is closed in a match with others
+	var wide=207./places
+	for j in places:
 		var id=["home","hero","all","oracle"][j]
-		var r=Rect2(12+j*51.75,160,51.75,55)
+		var r=Rect2(12+j*wide,160,wide,55)
 		var focus=(j==1 and g.chosen.size()==1 and g.chosen[0].hero) or (j==2 and all0) or (j==3 and at_oracle())
 		if id=="oracle" and r.has_point(h.cursor):h.hint="oracle"
+		var shut=j in [1,2] and h.fallen()
 		var hot=heat(id)
 		var down=pressure(id)
 		wash(id,r.grow(-1))
@@ -78,9 +81,10 @@ func navigation():
 		if j==1 and g.respawn>0.:
 			text(h.carved,"%ds"%ceili(g.respawn),mid,182,17,C.TROUBLE,1,47)
 			bar("revive",mid-18,188,36,2,1.-g.respawn/14.,C.LIGHTBLUE)
+		elif shut:gold.grey(id,Vector2(mid,178+down*1.8-hot),31.,Color(.86,.9,.92,.85))
 		else:
 			mark(id,Vector2(mid,178+down*1.8-hot),31.+2.*(hot-down),Color.WHITE if focus or hot>.0 else Color(.96,.94,.92))
-		text(h.carved,["Home","Hero","Army","Basin"][j],mid,206,15,C.BONE if focus or hot>.4 else C.QUIET.lerp(C.BONE,.35),1,48)
+		text(h.carved,["Home","Hero","Army","Basin"][j],mid,206,15,C.QUIET*Color(.8,.8,.8) if shut else C.BONE if focus or hot>.4 else C.QUIET.lerp(C.BONE,.35),1,48)
 		if focus:accent(mid,212,32,C.HONEY)
 func change(id,value,threshold,base):
 	var reaction=watch(id,value,threshold)
@@ -111,9 +115,12 @@ func counters():
 		h.rect(133,300,1,20,Color(C.HONEY,.16))
 		h.buttons.append(["builders",CREW_CHIP])
 		wash("builders",CREW_CHIP.grow(-1))
-		var wood=g.village.wood[0]
-		mark("timber",Vector2(152 if wood>=100 else 156,310),24)
-		text(h.carved,wood,209,316,17,change("timber",wood,1.,C.BONE),2,42)
+		var wood=g.village.wood[g.me]
+		var at=Vector2(152 if wood>=100 else 156,310)
+		var shut=h.fallen()
+		if shut:gold.grey("timber",at,24,Color(.86,.9,.92,.85))
+		else:mark("timber",at,24)
+		text(h.carved,wood,209,316,17,C.QUIET*Color(.8,.8,.8) if shut else change("timber",wood,1.,C.BONE),2,42)
 	else:text(h.carved,"People",48,316,17,C.QUIET)
 
 func spell_tabs():
@@ -168,8 +175,8 @@ func card(id,i):
 	var active=g.armed==id
 	if h.hit(id,r,h.cursor):h.hint=id
 	h.buttons.append([id,r])
-	var locked=h.campaign.restriction(id)!=""
-	var usable=!locked and g.can_arm(id)==""
+	var locked=h.lock_on(id)!=""
+	var usable=!locked and g.shows(id)==""
 	var timer=g.ready_time[id]
 	var ready=recharge(id,timer,usable)
 	# A gift or a stored cast needs neither light nor a rest.
@@ -213,7 +220,7 @@ func card(id,i):
 	elif timer>.0:text(h.carved,str(ceili(timer))+"s",foot.x,foot.y+4.5,13,C.BONE,1,30)
 	elif price:text(h.carved,price,foot.x,foot.y+5.,14,C.TROUBLE if short_light else (Color("fff0cf") if active else C.BONE),1,24)
 	else:text(h.carved,"Free",foot.x,foot.y+4.5,13,C.BONE,1,30)
-	if item.kind=="spell":h.Worship.seal(h,id,mid,size0)
+	if item.kind=="spell" and !h.fallen():h.Worship.seal(h,id,mid,size0)
 
 func town_card(id,item,r,active,locked,usable,timer,ready,hot,down,pane,fail):
 	var tall=r.size.y>100
@@ -242,7 +249,12 @@ func town_card(id,item,r,active,locked,usable,timer,ready,hot,down,pane,fail):
 	var ink=C.BONE if !dull else (C.STONE*Color(.78,.78,.80) if locked else C.QUIET)
 	text(h.carved,item.title,cx,top+(84 if tall else (43.5 if dense else 56))-lift,17 if tall else 15,ink,1,r.size.x-11)
 	var y=top+(105 if tall else (57.5 if dense else 74))-lift
+	var told=g.mage.note(g.me) if id=="mage" and g.mage and !locked else ""
 	if locked:gold.lock(Vector2(cx,y-5),14.)
+	elif told!="":
+		# One Mage at a time: the card says so in place of the price.
+		text(h.carved,told,cx,y,14,C.BONE if told=="1 of 1" else C.HONEY,1,r.size.x-12)
+		if told!="1 of 1":bar("cool_"+id,cx-26,y+4,52,3,1.-g.mage.wait(g.me)/60.,C.HONEY)
 	elif timer>.0:
 		text(h.carved,str(ceili(timer))+"s",cx-15,y,14,C.BONE,1,40)
 		bar("cool_"+id,cx+2,y-6,30,3,clampf(1.-timer/maxf(.1,item.cool),.0,1.),C.HONEY)
@@ -251,7 +263,7 @@ func town_card(id,item,r,active,locked,usable,timer,ready,hot,down,pane,fail):
 		text(h.carved,price,cx-16,y,14,light_ink,1)
 		# Eight cards: a smaller log leaves room for the tail of a g above it.
 		mark("timber",Vector2(cx+12,y-(4. if dense else 4.5)),15. if dense else 17.)
-		text(h.carved,item.wood,cx+31,y,14,C.TROUBLE if !g.testing and g.village.wood[0]<item.wood else C.BONE,1)
+		text(h.carved,item.wood,cx+31,y,14,C.TROUBLE if !g.testing and g.village.wood[g.me]<item.wood else C.BONE,1)
 	elif item.light:
 		mark("light",Vector2(cx-12,y-4.5),17)
 		text(h.carved,price,cx+8,y,14,light_ink,1)
@@ -285,29 +297,34 @@ func gates():
 func gate_marks(mark0):
 	var name0=g.gates[mark0].name if mark0>=0 else ""
 	var selected=-1
+	var top=756 if g.shared else 751
 	for i in g.gates.size():
 		var gate=g.gates[i]
 		var id=gate.name.to_lower()
-		var r=Rect2(23+i*46,751,46,54)
-		var c=r.get_center()
+		var pitch=46. if g.gates.size()<5 else (37. if g.gates.size()==5 else 186./g.gates.size())
+		var r=Rect2(23+i*pitch,top,pitch,805-top)
+		var c=Vector2(r.get_center().x,778)
 		if r.has_point(h.cursor):name0=gate.name;selected=i
 		wash(id,r.grow(-1))
 		h.buttons.append([id,r])
 		var color=C.LIGHTBLUE if gate.v>.01 else (C.RIVAL if gate.v<-.01 else C.QUIET)
 		var pos=c-Vector2(0,5)
-		gold.gate_pip(pos,gate.own)
+		h.gate_pip(pos,gate)
 		if i==mark0:
 			h.brush.draw_arc(pos,14.5,.0,TAU,32,Color(C.DEEP,.85),3.6,true)
 			h.brush.draw_arc(pos,14.5,.0,TAU,32,Color("ffdf94")*gold.rim_tint,1.8,true)
 		if gate.fight:h.marked(pos,14.5,C.RIVAL)
-		bar(id,c.x-14,c.y+14,28,3,absf(gate.v),color)
-	var label0=name0+" gate"
+		if g.shared and gate.side>0:color=g.tribes.color(gate.row if gate.row>=0 else g.tribes.side.find(gate.side))
+		bar(id,c.x-minf(14.,pitch*.5-1.),c.y+14,minf(28.,pitch-2.),3,gate.w if g.shared else absf(gate.v),color)
+	var label0=name0+" gate" if name0!="" else "Gates"
 	if selected>=0 and selected!=mark0:
-		var team=g.gates[selected].own
-		label0=name0+("    /    Ours" if team>0 else ("    /    Rival" if team<0 else "    /    Open"))
-	var r=Rect2(13,679,205,36)
+		label0=name0+"    /    "+g.tribes.holder(g.gates[selected])
+	var r=Rect2(13,679,205,44 if g.shared else 36)
 	wash("objective",r.grow(-1))
 	h.buttons.append(["objective",r])
+	if g.shared:
+		GateView.heading(h,selected,text,h.carved,C.HONEY,Color("b9ea86"))
+		return
 	text(h.carved,label0,115,705,19,C.HONEY,1,190)
 
 func chapter_route():
@@ -344,8 +361,9 @@ func objective():
 	if opened:
 		gates()
 		var y=768 if g.expedition else 741
-		option("basin",Rect2(12,y,103,39),"Basin")
-		option("scout",Rect2(115,y,103,39),"Scout")
+		if !g.shared:
+			option("basin",Rect2(12,y,103,39),"Basin")
+			option("scout",Rect2(115,y,103,39),"Scout")
 	elif h.campaign.mission:chapter_route()
 	elif !g.expedition:
 		gates()
@@ -356,11 +374,17 @@ func objective():
 		text(h.carved,h.stamp(maxf(0,g.next_wave-g.elapsed)),209,794,17,C.TROUBLE if g.next_wave-g.elapsed<12 else C.BONE,2)
 	elif g.tide:
 		var tide=g.tide
-		gate_marks(tide.mark)
+		gate_marks(tide.mark if !g.shared else -1)
+		if g.shared:
+			standing_line()
+			return
 		var title0="Next wins" if tide.extra else ("Final tide" if tide.turns+1>=tide.LAST else "First to %d"%tide.GOAL)
 		text(h.carved,str(tide.score[0]),36,739,23,Color("8fd0ff"),1,33)
 		text(h.carved,title0,115,736,16,C.BONE,1,112)
 		text(h.carved,str(tide.score[1]),195,739,23,C.TROUBLE,1,33)
+
+# People and gates of every tribe of the match.
+func standing_line():GateView.table(h,text,h.carved,C.BONE,C.QUIET,C.DEEP)
 
 func controls(spare):
 	if spare>=76:h.orders.key_list(802.,spare)
@@ -376,7 +400,7 @@ func controls(spare):
 		var active=g.armed=="campfire" if fire else opened
 		var hot=heat(id)
 		var down=pressure(id)
-		var bad=fire and !active and A.ACTIONS.has(id) and g.can_arm(id)!=""
+		var bad=fire and !active and A.ACTIONS.has(id) and g.shows(id)!=""
 		var center=r.get_center()+Vector2(0,down*1.8-hot-9)
 		h.buttons.append([id,r])
 		if fire and r.has_point(h.cursor):h.hint=id

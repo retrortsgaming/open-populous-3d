@@ -110,6 +110,8 @@ void fragment(){
 	float flute=smoothstep(.147,.958,band);
 	float cloud=.256+.619*belt+.16*grain+.39*flute;
 	float cover=cloud*(.279+.936*broad)*(.507+.748*flute);
+	// Build 46: a solid body of dust. The torn strips stay as its skin.
+	cover=mix(cover,(.60+.28*belt)*(.72+.36*broad)*(.92+.12*flute),.88*soil);
 	float night=climate.x;
 	float rim_light=flute*flute*smoothstep(.21,.89,thread+.37*ridge);
 	vec3 normal=normalize(away);
@@ -143,14 +145,14 @@ void fragment(){
 	dust+=silver*mix(vec3(.673,.826,.918),vec3(.921,.818,.643),lit)*(1.-night);
 	float shine=(.26+.74*lit)*(.72+.56*rim_light)*night;
 	vec3 moving=red?vec3(.32,.147,.089):vec3(.093,.235,.364);
-	dust+=mix(vec3(.073,.123,.179),moving,rim_light)*shine*(ground?.61:1.);
+	dust+=mix(vec3(.073,.123,.179),moving,rim_light)*shine*(ground?.61:1.)*(1.-.8*soil);
 	dust*=.831+.279*thread+.144*rim_light;
 	dust+=mix(vec3(.61,.915,.973),vec3(.94,.478,.189),red?1.:0.)*glow;
 	float soft=smooth_depth(SCREEN_UV,VERTEX,INV_PROJECTION_MATRIX,ground?.142:.336);
 	float zoom=smoothstep(.33,1.84,length(VERTEX));
 	float dig=soil*(1.-.45*h);
 	dust=mix(dust,dust*mix(vec3(.80,.62,.42),vec3(.62,.60,.62),night),dig);
-	dust*=1.-soil*.30*(1.-flute)*(1.-thread);
+	dust*=1.-soil*.16*(1.-flute)*(1.-thread);
 	ALBEDO=dust;
 	ALPHA=clamp(edge*cover*soft*zoom*strength*density*(1.+.75*dig),.0,mix(.786,.94,soil));
 }

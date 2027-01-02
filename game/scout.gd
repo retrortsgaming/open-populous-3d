@@ -238,7 +238,7 @@ func quiet()->bool:
 	return g.combat==null or g.state!="play" or (g.mission!=null and g.mission.truce())
 
 func valid(o,kind)->bool:
-	if o==null or o.team!=1 or o.hp<=.0:return false
+	if o==null or o.team!=(-1 if kind=="wolf" else 1) or o.hp<=.0:return false
 	if kind=="unit" and (o.ship or o.garrison or o.get("home_phase",0) or o.veil or o.untouchable or o.get("drown",.0)>.0):return false
 	return true
 
@@ -279,6 +279,15 @@ func choose():
 				foe=o.id
 				foe_kind="craft"
 	if foe:return
+	if g.wildlife:
+		for o in g.wildlife.wolves:
+			if g.wildlife.gone(o) or !valid(o,"wolf") or !within(o):continue
+			var d=separation(o.p).length_squared()
+			if d<best:
+				best=d
+				foe=o.id
+				foe_kind="wolf"
+	if foe:return
 	for o in g.climate.towers:
 		if !valid(o,"tower") or !within(o):continue
 		var d=separation(o.p).length_squared()
@@ -308,6 +317,12 @@ func battle(dt):
 			if !valid(o,foe_kind) or !within(o):
 				foe=0
 				o=null
+			elif foe_kind=="wolf" and foe!=prey and draw<=.0 and scan<=.0:
+				# A wolf is let go as soon as people or a boat come within reach.
+				scan=.2
+				choose()
+				if foe_kind=="wolf":foe=o.id
+				else:o=g.combat.resolve(foe_kind,foe)
 		if !foe and scan<=.0:
 			scan=.2
 			choose()
@@ -448,6 +463,7 @@ func follow():
 	g.inform("Following the battle scout   /   Right-click to fly or attack",2.4)
 
 func deselect():
+	if g.orders.busy:g.orders.unscout=true
 	if !selected:return
 	selected=false
 	g.tracking=false
@@ -455,6 +471,7 @@ func deselect():
 func dispatch(point):
 	if g.front or g.state!="play" or !(point is Vector2) or !point.is_finite():return false
 	var goal=Vector2(wrapf(point.x,-w.span*.5,w.span*.5),clampf(point.y,-w.latitude_cap,w.latitude_cap))
+	if g.orders.hold("scout",goal):return true
 	if g.get("journal_hook"):g.trace_intent("scout",goal)
 	target=goal
 	prey=0
@@ -473,6 +490,7 @@ func dispatch(point):
 
 func hold():
 	if !selected:return false
+	if g.orders.hold("scout_hold"):return true
 	var coast=velocity*velocity.length()/(2.*BRAKE)
 	prey=0
 	target=advance(coast)
@@ -507,6 +525,18 @@ func hint():
 
 # Only visible clicks count. Test the envelope and the rope/basket
 # separately, in projected pixels, with a small minimum at globe zoom.
+# Does a frame drawn with the mouse touch the envelope or the basket?
+func boxed(rect:Rect2)->bool:
+	if g.front or g.state!="play" or !g.climate:return false
+	var body=g.climate.balloon
+	if !is_instance_valid(body) or !body.visible or g.climate.scout_fade>.73:return false
+	for row in [[.141,.25],[1.57,.726]]:
+		var at=body.position+body.basis.y*row[0]
+		if g.cam.is_position_behind(at) or g.cam.global_position.dot(at.normalized())<w.R:continue
+		var s=g.cam.unproject_position(at)
+		if s.distance_to(s.clamp(rect.position,rect.end))<=g.cam.unproject_position(at+g.cam.basis.x*row[1]).distance_to(s):return true
+	return false
+
 func at_screen(cursor):
 	if g.front or g.state!="play" or !g.climate:return false
 	var body=g.climate.balloon
@@ -556,7 +586,7 @@ static func valid_snapshot(row,span=256.,latitude_cap=57.):
 	for key in ["foe","prey"]:
 		if !row.has(key):continue
 		var o=row[key]
-		if !(o is Array) or o.size()!=2 or o[0] not in ["","unit","craft","tower"] or !(o[1] is int) or o[1]<0:return false
+		if !(o is Array) or o.size()!=2 or o[0] not in ["","unit","craft","tower","wolf"] or !(o[1] is int) or o[1]<0:return false
 	if row.has("bow"):
 		var o=row.bow
 		if !(o is Array) or o.size()!=5 or !number(o[0],.0,RELOAD) or !number(o[1],.0,DRAW) or !number(o[2],.0,CAST) or !number(o[3],0,9) or !number(o[4],.0,1.):return false

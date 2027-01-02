@@ -1,5 +1,6 @@
 shader_type spatial;
 render_mode cull_disabled, diffuse_burley, specular_disabled;
+#include "res://land_air.gdshaderinc"
 #include "res://grass_color.gdshaderinc"
 #include "res://turf_mix.gdshaderinc"
 uniform bool look_ground=false;
@@ -28,6 +29,9 @@ uniform vec2 basin;
 uniform vec3 tint=vec3(1.);
 uniform vec2 sites[20];
 uniform int site_count=0;
+// In a shared match: where the way from each site leads.
+uniform vec2 yards[20];
+uniform bool yard_ways=false;
 varying vec3 pigment;
 varying float crown;
 varying vec3 root_normal;
@@ -77,7 +81,7 @@ void vertex(){
 	if(growth>.001){
 		for(int i=0;i<site_count;i++){
 			vec2 delta=m-sites[i];
-			vec2 dir=(sites[i].x<0.?villages.xy:villages.zw)-sites[i];
+			vec2 dir=(yard_ways?yards[i]:(sites[i].x<0.?villages.xy:villages.zw))-sites[i];
 			float f=clamp(dot(delta,dir)/max(.01,dot(dir,dir)),0.,1.);
 			growth*=smoothstep(.55,1.21,length(delta-f*dir))*smoothstep(1.11,1.74,length(delta));
 		}
@@ -165,4 +169,5 @@ void fragment(){
 	float shine=(.033+lobe*lobe*(.151+.34*graze))*wrap;
 	EMISSION=pigment*vec3(1.025,1.04,.64)*bounce.rgb*(shine*(.48+.64*crown))*(1.-climate.x)*(1.-.75*climate.w)*(1.-climate.y);
 	ROUGHNESS=.96;
+	EMISSION+=land_air(VERTEX,VIEW,VIEW_MATRIX);
 }

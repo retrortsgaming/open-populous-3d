@@ -381,6 +381,11 @@ static double reachOf(Row* u){return u->job==GUARDIAN?reachGuardian:u->job==SLIN
 static bool on(const Var* v){return v && truth(v);}
 static bool hidden(Row* o,double d){return on(o->untouchable) || (truth(o->veil) && d>2.1025);}
 static bool absent(Row* o){return truth(o->ship) || truth(o->garrison) || truth(o->home_phase) || num(o->hp)<=0 || num(o->drown)>0;}
+// The alliance of every row, tribes.gd side. Two rows with the same number are
+// friends. A match for several tribes has one speed for all.
+static I sides[4]={0,1,2,3};
+static bool together=false;
+static I kin(I t){return t>=0 && t<4?sides[t]:t;}
 static I gridFoe(V2 p,I team,bool raid,double range2){
     double sx=p.x*CS,sy=p.y*CS;
     int cx=ifloor(sx+.5),cy=ifloor(sy+.5);
@@ -398,7 +403,7 @@ static I gridFoe(V2 p,I team,bool raid,double range2){
                 double d=dist2(p,crowd[i]);
                 if(d>range2)continue;
                 Row* o=live[i];
-                if(!o || !o->whole || team==whole(o->team) || absent(o))continue;
+                if(!o || !o->whole || kin(team)==kin(whole(o->team)) || absent(o))continue;
                 if(hidden(o,d))continue;
                 if(o->job==MENDER)d*=.77;else if(o->job==HAND && !raid)d*=1.43;
                 if(d<rank || (d==rank && i<best)){
@@ -422,7 +427,7 @@ static I findUnit(Row* u){
     for(Row* o:live){
         if(!o || !o->whole)continue;
         double d=dist2(p,o->p->v);
-        if(d>range2 || team==whole(o->team) || absent(o))continue;
+        if(d>range2 || kin(team)==kin(whole(o->team)) || absent(o))continue;
         if(hidden(o,d))continue;
         if(o->job==ECHO)return o->ident;
         if(o->job==MENDER)d*=.77;
@@ -458,7 +463,7 @@ static Row* targets(Row* u,double dt,bool& other,bool& chosen){
     I team=whole(u->team);
     if(busy){
         Row* now=resolve(whole(u->target));
-        if(now && whole(now->team)!=team)return now;
+        if(now && kin(whole(now->team))!=kin(team))return now;
         tell(c_stop_attack,{&u->hold});
     }
     if(num(u->timer)<=0){
@@ -476,7 +481,7 @@ static Row* targets(Row* u,double dt,bool& other,bool& chosen){
         return nullptr;
     }
     Row* o=resolve(whole(u->foe));
-    if(!o || whole(o->team)==team || on(o->untouchable)){
+    if(!o || kin(whole(o->team))==kin(team) || on(o->untouchable)){
         if(truth(u->auto_chase))tell(c_disengage,{&u->hold});
         return nullptr;
     }
@@ -498,6 +503,12 @@ static bool clearPass(V2 a,V2 b){
     int n=int(std::ceil(dist(a,b)/.12));
     for(int k=1;k<=n;k++)if(!passable(mix(a,b,double(k)/n)))return false;
     return true;
+}
+// combat.gd keeps_dry: in a shared match nobody makes room by stepping into the sea.
+static bool keepsDry(V2 from,V2 to){
+    if(!together)return true;
+    double low=altitude(to);
+    return low>=-.016 || low>=altitude(from);
 }
 static void* road(Row* u){return internalOf(GDExtensionVariantType(T_V2S))(u->route);}
 static I roadLen(Row* u){return u->route->type==T_V2S?sizeOf(v2Size,road(u)):0;}
@@ -533,7 +544,7 @@ static V2 passStep(Row* u,V2 step,double travel){
             if(index<0 || !roadAt(u,index+1,next))continue;
             V2 offset=step-at,away=len2(offset)>.0001?unit(offset):across;
             V2 bend=at+mul(away,clear+.112);
-            if(!clearPass(here,bend) || !clearPass(bend,next))continue;
+            if(!clearPass(here,bend) || !clearPass(bend,next) || !keepsDry(here,bend))continue;
             if(void* put=v2Put(road(u),index))*static_cast<V2*>(put)=bend;
             step=bend;v=step-here;straight=toward(here,step,travel);
             ahead=unit(v);across={ahead.y,-ahead.x};
@@ -546,12 +557,12 @@ static V2 passStep(Row* u,V2 step,double travel){
     }
     if(std::abs(give)<.008)return straight;
     V2 dir=unit(ahead+mul(across,give)),goal=here+mul(dir,travel);
-    if(passable(goal) && passable(here+mul(dir,std::min(.19,len(v)))))return goal;
+    if(passable(goal) && passable(here+mul(dir,std::min(.19,len(v)))) && keepsDry(here,goal))return goal;
     return straight;
 }
 static double room(Row* u,Row* o){
     if(read(u->attack_style)==GUARDIAN || read(o->attack_style)==GUARDIAN){
-        if(whole(u->team)!=whole(o->team))return .302;
+        if(kin(whole(u->team))!=kin(whole(o->team)))return .302;
         if(truth(u->auto_chase) || truth(o->auto_chase) || truth(u->foe) || truth(o->foe))return .328;
     }
     return .688;
@@ -559,7 +570,7 @@ static double room(Row* u,Row* o){
 static V2 press(Row* u,bool anchored){
     V2 p=u->p->v,push{};I team=whole(u->team);
     auto one=[&](Row* o){
-        if(!o || !o->whole || o==u || truth(o->ship) || truth(o->garrison) || truth(o->moving) || truth(o->ragdoll) || num(o->hp)<=0 || (anchored && whole(o->team)==team))return;
+        if(!o || !o->whole || o==u || truth(o->ship) || truth(o->garrison) || truth(o->moving) || truth(o->ragdoll) || num(o->hp)<=0 || (anchored && kin(whole(o->team))==kin(team)))return;
         V2 sep=p-o->p->v;
         double space=room(u,o);
         if(len2(sep)<space*space)push=push+mul(unit(sep),space-len(sep));
@@ -573,7 +584,7 @@ static void separate(Row* u,double dt){
     V2 push=press(u,false);
     if(push.x==0 && push.y==0)return;
     V2 p=u->p->v,next=p+mul(mul(push,dt),4.);
-    if(!passable(next))return;
+    if(!passable(next) || !keepsDry(p,next))return;
     putV(u->p,next);
     if(len2(next-p)>dt*dt*.009 && !truth(u->ragdoll) && num(u->stun)<=0){
         Var d=v2var(next-p),t=fvar(dt);
@@ -753,7 +764,7 @@ static void step(Row* u,double dt){
     if(moving){
         V2 diff=next-before;
         if(len(diff)>.02)heading=PI/2-angle(diff);
-        putF(u->speed,toward1(num(u->speed),(truth(u->panic)?1.48:whole(u->team)==0?1.10:.99)*haste,dt*6.8));
+        putF(u->speed,toward1(num(u->speed),(truth(u->panic)?1.48:together || whole(u->team)==0?1.10:.99)*haste,dt*6.8));
         V2 to=passStep(u,next,dt*num(u->speed));
         putV(u->p,to);
         if(dist2(before,to)>.000002)heading=PI/2-angle(to-before);
@@ -1220,7 +1231,7 @@ static double beside(const float* chip,V2 p,double half,double above,double y){
 }
 // view: lens 16, eye 3, half 2, size 2, rim, alpha, header 4, oracle 4, uv of the back 4, uv of white 4 = 41
 static V2 bars(const float* v,double now,void* held,I raider,float* rest,I room){
-    static const Ink cool{0x85/255.f,0xcc/255.f,1.f,1.f},red{1.f,0x83/255.f,0x68/255.f,1.f},low{1.f,0xb0/255.f,0x4e/255.f,1.f},pale{1.f,1.f,1.f,1.f};
+    static const Ink cool{0x85/255.f,0xcc/255.f,1.f,1.f},red{1.f,0x83/255.f,0x68/255.f,1.f},low{1.f,0xb0/255.f,0x4e/255.f,1.f},pale{1.f,1.f,1.f,1.f},fern{0x72/255.f,0xe8/255.f,0x96/255.f,1.f},ochre{1.f,0xd8/255.f,0x6a/255.f,1.f};
     refresh();
     barAt.clear();barUv.clear();barInk.clear();barLast=barCount;barCount=0;
     I left=0;
@@ -1271,6 +1282,7 @@ static V2 bars(const float* v,double now,void* held,I raider,float* rest,I room)
         quad(x-2,y-3,w+4,tall+4,back,{1,1,1,float(a)});
         if(b[1]>ratio+.004)quad(x+w*ratio,y-1,w*(b[1]-ratio),tall,white,{1.f,.93f,.80f,float(.92*a)});
         Ink c=flash>.08?pale:ratio<.26?low:(!truth(u->team) || on(u->untouchable))?cool:red;
+        if(together && flash<=.08 && ratio>=.26){I t=whole(u->team);c=t==1?red:t==2?fern:t==3?ochre:cool;}
         c.a=float(a);quad(x,y-1,std::max(1.,w*ratio),tall,white,c);
         quad(x,y-1,std::max(1.,w*ratio),1.,white,{1,1,1,float(.34*a)});
     }
@@ -1300,6 +1312,11 @@ static Method methods[]={
     // by_hand(true): a rule the kernel does not know is in force, every step
     // goes through step_unit. The grid and the searches stay native.
     {"by_hand",1,[](const GDExtensionConstVariantPtr* a){byHand=truth(arg(a,0));return none();}},
+    // sides(alliance of row 0, 1, 2, 3, several tribes): friend and foe.
+    {"sides",5,[](const GDExtensionConstVariantPtr* a){
+        for(int i=0;i<4;i++)sides[i]=whole(arg(a,i));
+        together=truth(arg(a,4));return none();
+    }},
     {"release",0,[](const GDExtensionConstVariantPtr*){if(!busy("release"))forget();return none();}},
     // touch(u): call it after erasing a key from a unit, its addresses are read again
     {"touch",1,[](const GDExtensionConstVariantPtr* a){

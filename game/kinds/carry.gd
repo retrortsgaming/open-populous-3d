@@ -82,9 +82,13 @@ func leave():v._arrived()
 func target():
 	var guide=v._traveller()
 	return v._guide_post(guide) if guide else s().head
-func progress():return "Needs %d escorts"%v._companions() if s().reached<v._companions() else "To "+str(task().site).capitalize()
+func progress():return "%d of %d escorts"%[s().reached,v._companions()] if s().reached<v._companions() else "To "+str(task().site).capitalize()
 func ratio():return float(s().leg)/(v._waystops().size()+1.)
+func lacking():
+	var guide=v._traveller()
+	return guide!=null and v.short_handed(guide.p,v._companions())
 func hint():
+	if lacking():return v.more_over()
 	if s().horn>s().clock:return "Stay beside the pilot until he can lift again."
 	return "Bring %d escorts to the pilot in green."%v._companions() if s().reached<v._companions() else ""
 func banner():return "Taking cover" if s().horn>s().clock else ""

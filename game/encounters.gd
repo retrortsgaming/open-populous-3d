@@ -62,7 +62,7 @@ func scout_panel(x,y):
 func map_camp(screen):
 	if !g.get("omens") or !h.mapbox.has_point(screen):return null
 	var pivot=h.mapbox.get_center()
-	var scale0=h.mapbox.size/Vector2(120,88)
+	var scale0=h.mapbox.size/g.world.view
 	var clip=h.mapbox.grow(-4.)
 	var seen={}
 	for s in g.omens.settlers:
@@ -75,7 +75,7 @@ func map_camp(screen):
 		# Keep a nearby gate and the hearth clickable even when the dots touch.
 		for gate in g.gates:
 			if screen.distance_squared_to((pivot+gate.p*scale0).round())<=distance2:return null
-		for home in [g.BASE,g.RED]:
+		for home in g.world.homes:
 			if screen.distance_squared_to((pivot+home*scale0).round())<=distance2:return null
 		return s
 	return null
@@ -125,10 +125,10 @@ func offer(screen,command=false):
 	if command and g.fleet and g.fleet.at_screen(screen,false):return false
 	if g.expedition:
 		var tower=g.combat.watch.pick(screen)
-		if tower and !tower.team:return false
+		if tower and g.tribes.mine(tower.team):return false
 	if full():
 		if command:return false
-		g.reject("Your village has reached the limit of 96 people.")
+		g.reject(g.omens.FULL)
 		return true
 	if g.chosen.is_empty():
 		g.inform("Click Army. Walk up to the settlers in white to recruit them.",3.)
@@ -145,34 +145,44 @@ func show_hint(id,heading,tip,shape=Input.CURSOR_POINTING_HAND):
 
 func inspect_tower(t):
 	var post="Outpost" if t.has("outpost") else "Lookout"
-	if t.team==1:
+	if g.tribes.friend(t.team):
+		show_hint("ally_post",g.tribes.called(t.team)+" "+post.to_lower(),"It belongs to your ally.",Input.CURSOR_HELP)
+	elif g.tribes.foe(t.team):
 		var action="Right-click to attack the tower." if !g.chosen.is_empty() else "Click Army, then right-click to attack."
-		show_hint("enemy_post","Rival "+post.to_lower(),action,Input.CURSOR_CROSS)
+		show_hint("enemy_post",g.tribes.called(t.team)+" "+post.to_lower(),action,Input.CURSOR_CROSS)
 	elif t.team<0 and t.gate>=0:
 		var target=g.gates[t.gate].name
-		var order="Right-click to send your people." if !g.chosen.is_empty() else "Select a group and right-click to claim it."
+		var order=("Right-click to send people. " if !g.chosen.is_empty() else "Select people and right-click. ")+("It can then hold up to 4 archers." if g.expedition else "It then shoots enemies for you.")
 		show_hint("empty_post","%s gate  •  Neutral lookout"%target,order,Input.CURSOR_HELP)
-	elif t.team==0:
+	elif g.tribes.mine(t.team):
 		if !g.expedition:
 			show_hint("auto_post",post+"  •  Automatic","Post archers in The Long Tide.",Input.CURSOR_HELP)
 		elif !t.gunner and h.campaign.restriction("slinger")!="":
-			show_hint("auto_post",post+"  •  Automatic","Archers open in mission 3.",Input.CURSOR_HELP)
+			show_hint("auto_post",post+"  •  Automatic","It shoots by itself. Archers open in mission 3.",Input.CURSOR_HELP)
 		elif t.gunner:
-			var message="Click this tower and press U to withdraw." if t.station!="descending" else "The archer is climbing down."
-			show_hint("occupied",post+"  •  Archer assigned",message)
+			var crew=g.combat.watch.crew
+			var more=crew.count(t)>1
+			var message="Click it, then press U to call "+("them" if more else "him")+" down."
+			if t.station=="descending":message="The archers are climbing down." if more else "The archer is climbing down."
+			elif crew.room(t)>0 and g.chosen.any(func(u):return g.combat.watch.eligible(u)):message="Right-click to send up to %d more."%crew.room(t)
+			elif !crew.room(t):message="It is full. "+message
+			show_hint("occupied",post+"  •  %d of %d archers"%[crew.count(t),crew.ROOM],message)
 		else:
 			for u in g.chosen:
 				if g.combat.watch.eligible(u):
-					show_hint("post",post+"  •  One open post","Right-click to send an archer up the ladder.")
+					show_hint("post",post+"  •  No archer yet","Right-click to send archers up. It holds up to 4.")
 					return
-			var notice="Click the tower, then choose Select archer."
+			var notice="It holds up to 4 archers, who shoot harder and farther. Click it, then Select archer."
 			if t==h.orders.focused_post():notice="Choose Select archer, then right-click here."
-			show_hint("vacant",post+"  •  No archer",notice)
+			show_hint("vacant",post+"  •  Empty",notice)
 
 func inspect_craft(c):
 	var name0="Balloon" if c.air else "Skiff"
-	if c.team:
-		show_hint("rival_boat","Rival "+name0.to_lower(),"Select the army and right-click to attack.",Input.CURSOR_CROSS)
+	if g.tribes.friend(c.team):
+		show_hint("ally_boat",g.tribes.called(c.team)+" "+name0.to_lower(),"It belongs to your ally.",Input.CURSOR_HELP)
+		return
+	if !g.tribes.mine(c.team):
+		show_hint("rival_boat",g.tribes.called(c.team)+" "+name0.to_lower(),"Select the army and right-click to attack.",Input.CURSOR_CROSS)
 		return
 	var seats=maxi(0,g.fleet.available(c))
 	var message="Select people and right-click to board." if g.chosen.is_empty() else "Right-click to board."
@@ -184,9 +194,9 @@ func inspect_craft(c):
 			elif seats<=0:message="Full. Select it and press U to let them out."
 		elif c.phase=="boarding" and !c.waiting.is_empty():message="Boarding. Right-click the place to fly to."
 		elif !c.passengers.is_empty():
-			message=("Right-click: fly there. Right-click it or U: get out." if g.fleet.current==c.id else "Click to select the balloon and all aboard.")
-			if archers:message+=" Archers shoot farther from up here."
-		elif g.chosen.is_empty():message="Seats two. Archers aboard shoot farther from the air."
+			message=("Right-click: fly there. Right-click it or U: get out." if g.fleet.is_picked(c) else "Click to select the balloon and all aboard.")
+			if archers:message+=" In the air its archers shoot twice as far and half again as hard."
+		elif g.chosen.is_empty():message="Seats two. Archers in the air shoot twice as far and half again as hard."
 		show_hint("boat","Balloon  •  "+(g.fleet.manifest(c) if !c.passengers.is_empty() else "%d of %d seats free"%[seats,c.cap]),message)
 		return
 	if c.phase=="unloading":message="Wait for everyone to step off."
@@ -195,7 +205,7 @@ func inspect_craft(c):
 	elif c.dock==null:message="Bring it to the shore before boarding."
 	elif seats<=0:message="Select this craft and press U to unload."
 	elif c.phase=="boarding":message="Right-click a destination after boarding."
-	elif g.fleet.current==c.id and !c.passengers.is_empty():message="Right-click a destination. U unloads."
+	elif g.fleet.is_picked(c) and !c.passengers.is_empty():message="Right-click a destination. U unloads."
 	show_hint("boat",name0+"  •  %d of %d seats free"%[seats,c.cap],message)
 
 func scenic_boat(screen):
@@ -216,36 +226,40 @@ func scenic_boat(screen):
 # Real village workshops and homes have economy effects. The fixed huts
 # in Twin Gates are landmarks and have no recruitment or income logic.
 func rival_site(site):
-	if !site or site.team!=1 or site.state=="ruin":return false
+	if !site or g.tribes.mine(site.team) or site.team<0 or site.state=="ruin":return false
 	var visual=g.village.visuals.get(site.id)
 	if visual and h.obstructed(visual.node,.80):return false
 	var name0=""
 	var tip=""
 	match site.kind:
 		"lodge":
-			name0="Rival lodge"
+			name0="Enemy lodge"
 			var beds=4*site.level
-			tip="Provides %d beds and earns light for the rival village."%beds
-			if site.state=="building":tip="When finished, it adds four beds and earns light for the rival village."
+			tip="Gives the enemy %d beds and Light."%beds
+			if site.state=="building":tip="When finished, it gives the enemy four beds and Light."
 		"hall":
-			name0="Rival hall"
-			tip="Trains archers and priests and allows the rival village to launch balloons."
+			name0="Enemy hall"
+			tip="The enemy trains archers and priests here and needs it for balloons."
 		"boatyard":
-			name0="Rival boatyard"
-			tip="Craft launched by the rival village cost less and are repaired here."
+			name0="Enemy boatyard"
+			tip="Enemy boats and balloons cost less here and are repaired."
 		"dyehouse":
-			name0="Rival dye house"
+			name0="Enemy dye house"
 			tip="Trains spies who walk into your village in your colours and set fire to a roof."
 		"hearth":
-			name0="Rival hearth"
-			tip="The rival village trains builders and guardians here. Destroy it to win."
+			name0="Enemy hearth"
+			tip="The enemy trains builders and guardians here. Destroy it to win."
 			if h.campaign.mission and h.campaign.mission.shields_rival():
 				tip="Protected. Follow the objective above to win this mission."
 				if h.campaign.mission.index==9:tip="Capture two gates at once to break its shield."
 		"lookout":
-			name0="Rival outpost" if site.has("outpost") else "Rival lookout"
+			name0="Enemy outpost" if site.has("outpost") else "Enemy lookout"
 			tip="Fires arrows at your people in range."
 		_:return false
+	if g.shared:
+		name0=name0.replace("Enemy",g.tribes.called(site.team))
+		tip={"lodge":"Gives beds and Light.","hall":"Trains archers and priests.","boatyard":"Builds and repairs boats.","hearth":"Its tribe is out when it falls.","lookout":"Shoots at enemies in range."}.get(site.kind,"")
+		if g.tribes.friend(site.team):name0+=", ally"
 	if site.state=="building":name0+="   /   Building"
 	elif site.state=="upgrading":name0+="   /   Expanding"
 	var hp=maxi(0,ceili(g.village.health(site)))
@@ -257,7 +271,7 @@ func outpost_at(screen,ground):
 	var found=null
 	var best=1.
 	for row in g.outposts.records:
-		if !row.alive or row.lab or row.side==0:continue
+		if !row.alive or row.lab or g.tribes.mine(row.side):continue
 		if row.kind not in ["house","hearth","mooring","tidestone"]:continue
 		if ground!=null and row.p.distance_squared_to(ground)>289.:continue
 		if !g.visible_at(row.p) or !is_instance_valid(row.node) or h.obstructed(row.node,.8):continue
@@ -281,10 +295,10 @@ func outpost_hint(row):
 	var tip=""
 	match row.kind:
 		"hearth":
-			name0="Rival hearth"
-			tip="Marks the rival village. Hold both gates to win, even if this building falls."
+			name0="Enemy hearth"
+			tip="Marks the enemy village. Hold both gates to win, even if this building falls."
 		"house":
-			name0="Rival house"
+			name0="Enemy house"
 			tip="Area spells can damage this house. It provides no beds or light in Twin Gates."
 		"mooring":
 			name0="Old mooring"
@@ -318,7 +332,11 @@ func scan(screen):
 		return
 	var s=settler_at(screen,g.pointed)
 	if !friendly_at(screen):
-		var jail=preload("res://prison.gd").sign_at(g,s.p if s else g.pointed)
+		var spot=s.p if s else g.pointed
+		var jail=preload("res://prison.gd").sign_at(g,spot)
+		# A prison with guards has a tip over it that counts (worship_hud.gd).
+		var cell=g.worship.cells.near(spot,.35) if !jail.is_empty() and g.worship else null
+		if cell!=null and cell.holder:return
 		if !jail.is_empty():
 			show_hint("prison",jail[0],jail[1])
 			return
@@ -336,7 +354,7 @@ func scan(screen):
 		if g.village:
 			var site=h.pick_site(screen,g.pointed)
 			if rival_site(site):return
-			if g.get("rally") and site and !site.team and site.state=="ready" and site.kind in ["hall","hearth","dyehouse"]:
+			if g.get("rally") and site and g.tribes.mine(site.team) and site.state=="ready" and site.kind in ["hall","hearth","dyehouse"]:
 				show_hint("rally_"+site.kind,{"hall":"Hall","dyehouse":"Dye house"}.get(site.kind,"Hearth"),"Select this building, then right-click a rally point for new recruits.")
 				return
 		var record=outpost_at(screen,g.pointed)
@@ -375,7 +393,7 @@ func refresh():
 			if full():map_hint="Free settlers    /    Your village has reached its limit of 96 people."
 			elif g.chosen.is_empty():map_hint="Free settlers    /    Click Army. Walk up to the settlers to recruit them."
 			elif h.campaign.restriction("kinship")!="":map_hint="Free settlers    /    Right-click the dot. Walk up to the settlers to recruit them."
-			else:map_hint="Free settlers    /    Right-click the dot to send your people. Kinship works from a distance."
+			else:map_hint="Free settlers    /    Right-click the dot to send your people. Call Settlers works from far away."
 		cursor_as(Input.CURSOR_POINTING_HAND)
 		return
 	if screen.x<h.RAIL_WIDTH or h.orders.context.has_point(screen) or h.orders.routing or Input.is_key_pressed(KEY_SHIFT):

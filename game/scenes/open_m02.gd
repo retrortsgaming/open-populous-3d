@@ -219,7 +219,7 @@ static func run(c):
 	mother.goal_yaw=atan2(out.x,out.z)-PI*.5
 	# She lies on the sand: the sail comes down. The boat keeps to one side, the middle
 	# of the picture belongs to the village.
-	b.sheet.set_instance_shader_parameter("reef",.94)
+	preload("res://sailcloth.gd").show(b.sheet,.0)
 	c.focus(b,0,.0)
 	# The lens is past the rock: the seventh is not in this picture. Six, says the voice.
 	# He sits beside the lens, and it would step back for him until he was in it.

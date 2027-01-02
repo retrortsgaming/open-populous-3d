@@ -9,7 +9,7 @@ const STAGE_B=preload("res://spells/b_stage.gd")
 const CLOUDS={"miasma":8,"veil":10,"caldera":11,"tempest":12}
 const RIBBON=preload("res://vow.gdshader")
 const Shore=preload("res://far_shore.gd")
-const DURATIONS={"tsunami":7.,"gale":3.85,"ward":12.,"veil":11.,"terrace":1.85,"purify":8.,"caldera":6.2,"echo":14.,"tempest":6.6,"rally":2.7,"miasma":8.}
+const DURATIONS={"tsunami":7.,"gale":4.4,"ward":12.,"veil":11.,"terrace":1.85,"purify":8.,"caldera":6.2,"echo":14.,"tempest":6.6,"rally":2.7,"miasma":8.}
 const TINT={"tsunami":"39d6cd","gale":"b4eff2","ward":"68bcff","veil":"aac5d5","terrace":"f2ca6f","purify":"a2ffbb","caldera":"ff651f","echo":"f7dc9e","tempest":"a9b5ff","rally":"ffd058","miasma":"a0be4e"}
 var g
 var w
@@ -27,6 +27,7 @@ var breaker
 var weather
 var contacts
 const KIT=preload("res://spells/spell_kit.gd")
+const TWISTER=preload("res://twister.gd")
 var stage_b
 func _init(game):
 	g=game
@@ -89,11 +90,11 @@ func valid(id,p,side=0):
 		return "Aim near an open shore, below the ridge."
 	if g.keepout.shapes(id):return g.keepout.why(id,p,side)
 	if id=="echo":
-		if !w.passable(p) or w.altitude(p)<.2:return "Cast the echo on open ground."
+		if !w.passable(p) or w.altitude(p)<.2:return "Put the decoy on open ground."
 		for u in g.units:
 			if u.ship:continue
 			# Keep both the occupied plank and the reserved berth clear.
-			if u.p.distance_squared_to(p)<.34 or (u.get("debark",.0)>.0 and g.bodies.target_point(u).distance_squared_to(p)<.34):return "Give the echo some room."
+			if u.p.distance_squared_to(p)<.34 or (u.get("debark",.0)>.0 and g.bodies.target_point(u).distance_squared_to(p)<.34):return "Somebody stands there. Put the decoy next to them."
 	if id=="gale" and w.altitude(p)<-.22 and !Shore.prey(g,p):
 		var bank=false
 		for i in 12:
@@ -115,8 +116,11 @@ func _spawn_view(z):
 	if v.has("cloud"):v.cloud.visible=false
 	if v.has("wind"):
 		# The funnel is thicker and full of soil, without light hoops.
-		if z.id=="gale":v.wind.mat.set_shader_parameter("soil",KIT.knob("soil",1.))
-		else:v.wind.obj.visible=false
+		# The marched funnel (look_tornado) needs none of it.
+		if z.id=="gale" and !KIT.Looks.on("look_tornado"):v.wind.mat.set_shader_parameter("soil",KIT.knob("soil",1.))
+		else:
+			v.wind.obj.visible=false
+			v.calm=true
 func _old_view(z):
 	if STAGE_B.handles(z.id):
 		visuals[z.token]={"look_b":stage_b.begin(z.id,z,z.age)}
@@ -188,23 +192,25 @@ func cast(id,p,origin,side=0):
 				gas.life=minf(gas.life,gas.age+.55)
 				gas.next=gas.life+1.
 		for u in g.units:
-			if !u.ship and u.team==side and g.bodies.target_point(u).distance_to(p)<r:
+			if !u.ship and g.tribes.is_ally(u.team,side) and g.bodies.target_point(u).distance_to(p)<r:
 				u.stun=0.
 				u.clean=8.
 	if id=="rally":
 		for u in g.units:
-			if u.ship or u.team!=side:continue
+			if u.ship or !g.tribes.is_ally(u.team,side):continue
 			var point:Vector2=g.bodies.target_point(u)
 			if point.distance_to(p)<r:
 				u.rally=13.
 				g.fx.burst(point,Color(TINT[id]),.33,3,.28+g.bodies.target_height(u,point))
-	if id=="terrace":w.sculpt(p,false)
+	if id=="terrace":
+		g.bodies.clear_ring(p,r,side)
+		w.sculpt(p,false)
 	if id=="caldera":z.next=1.65
 	if id=="gale":
 		z.next=.89
 		z.hits={}
 	if id=="tempest":z.next=.83
-	if id in ["gale","tempest","caldera"] and side==0:
+	if id in ["gale","tempest","caldera"] and side==0 and !g.shared:
 		# Telegraph before impact. Computer defenders near the rim can escape.
 		for u in g.units:
 			if u.team!=1 or u.ship or u.stun>0. or u.ward:continue
@@ -221,19 +227,21 @@ func cast(id,p,origin,side=0):
 		toxic.append(z)
 	var cue="mist" if id=="miasma" else id
 	if id=="tsunami":
-		if side==0:g.mixbus.hero("tsunami",z.start,.61,.2)
+		if side==g.me:g.mixbus.hero("tsunami",z.start,.61,.2)
 		else:
 			g.mixbus.spot("tsunami",z.start,.61,.2,z.token)
 			g.mixbus.s45.release(g.mixbus,"tsunami",z.start,.8)
-	elif side==0:g.mixbus.hero(cue,p,.57,.19)
+	elif side==g.me:g.mixbus.hero(cue,p,.57,.19)
 	else:
 		g.mixbus.spot(cue,p,.51,.19)
 		g.mixbus.s45.release(g.mixbus,cue,p,.8)
-	if side==0:g.inform(g.A.ACTIONS[id].title+"   /   "+short_effect(id),2.3)
-	elif g.distance_gain(p)>.35:g.inform("Ember cast   /   "+g.A.ACTIONS[id].title,1.5)
+	if side==g.me:g.tribes.tell(side,g.A.ACTIONS[id].title+"   /   "+short_effect(id),2.3)
+	# The mountain of a mission erupts by itself: nobody cast that.
+	elif g.distance_gain(p)>.35 and (g.shared or origin!=g.world.VENT):g.tribes.tell(g.me,"%s cast   /   "%(g.tribes.NAMES[side] if g.shared else "Enemies")+g.A.ACTIONS[id].title,1.5)
 func short_effect(id):
-	return {"tsunami":"Clear the breaking wave","gale":"Wind breaks in one second","ward":"The ring protects your people","veil":"Stay quiet to remain hidden","terrace":"The land levels out","purify":"Poison and stuns cleared","caldera":"Leave the rim before the eruption","echo":"A lure draws fire","tempest":"Storm moving forward","rally":"Faster movement and attacks","miasma":"Poison cloud"}[id]
+	return {"tsunami":"Big wave! Get away from the shore","gale":"Throws enemies up in one second","ward":"Half damage for 12 s","veil":"Enemies cannot see you for 11 s","terrace":"Flat ground, no trees, room to build","purify":"Poison and stun are gone","caldera":"Get away! It erupts soon","echo":"Enemies shoot at it, not at you","tempest":"6 lightning strikes","rally":"Faster for 13 s","miasma":"Hurts and slows enemies for 8 s"}[id]
 func remove_zone(z):
+	if z.id=="gale":TWISTER.finish(g,z)
 	var v=visuals[z.token]
 	if v.has("look"):g.fx.kit.release(z.token)
 	if v.has("look_b"):v.look_b.finish()
@@ -270,7 +278,7 @@ func _sample():
 	for z in zones:
 		if z.id not in ["veil","ward","purify"]:continue
 		for u in g.units:
-			if u.team!=z.side or u.ship or g.bodies.target_point(u).distance_squared_to(z.p)>z.r*z.r:continue
+			if !g.tribes.is_ally(u.team,z.side) or u.ship or g.bodies.target_point(u).distance_squared_to(z.p)>z.r*z.r:continue
 			if z.id=="ward":u.ward=true
 			elif z.id=="veil" and u.reveal<=0.:u.veil=true
 			elif z.id=="purify":u.clean=maxf(u.clean,.24)
@@ -283,32 +291,24 @@ func _gust(z):
 	var reach=z.r if z.pulse==0 else z.r*maxf(.22,.58-z.pulse*.053)
 	if g.wildlife:g.wildlife.blast(z.p,reach,13.,z.dir*4.6,"gale",1.1,z.hits)
 	for u in g.units.duplicate():
-		if u.team==z.side or u.ship or u.ward or z.hits.has(u.id):continue
+		if g.tribes.is_ally(u.team,z.side) or u.ship or u.ward or z.hits.has(u.id):continue
 		var offset:Vector2=g.bodies.target_point(u)-z.p
 		var d=offset.length()
 		if d>reach:continue
-		var away=offset.normalized().rotated(.67)
-		if d<.03:away=z.dir
 		z.hits[u.id]=true
-		var speed=away*(7.58-.86*d)
-		g.bodies.launch(u,speed,1.94-.153*d,.64,"gale")
-		u.stun=maxf(u.stun,.98)
-		u.delay=0.
-		u.target=-1
-		u.cast=.15
-		g.hurt(u,13.,false,speed,"gale")
+		TWISTER.catch_one(g,z,u)
 func _resolve(z):
 	var id=z.id
 	if id=="gale":
 		_gust(z)
-		if z.side==0 and z.pulse==0:g.inform("Gale   /   Winds released",1.24)
+		if z.side==g.me and z.pulse==0:g.tribes.tell(g.me,"Gale   /   Enemies fly up",1.24)
 		z.next=z.next+.2 if z.pulse<6 else 99.
 	elif id=="miasma":
 		z.next+=.5
-		if z.side==0 and g.basin.close(z.p):g.basin.strike(z.p,z.r,4.,"miasma")
+		if !g.shared and z.side==0 and g.basin.close(z.p):g.basin.strike(z.p,z.r,4.,"miasma")
 		if g.wildlife:g.wildlife.blast(z.p,z.r,4.,.0,"miasma")
 		for u in g.units.duplicate():
-			if u.ship or u.team==z.side or u.clean>0.:continue
+			if u.ship or g.tribes.is_ally(u.team,z.side) or u.clean>0.:continue
 			var offset:Vector2=g.bodies.target_point(u)-z.p
 			if offset.length()<z.r:
 				u.stun=maxf(.16,u.stun)
@@ -321,20 +321,21 @@ func _resolve(z):
 		if z.pulse==0:
 			w.sculpt(z.p,true)
 			fires.lava(z.p,z.side)
-			if z.side==0:g.inform("Caldera   /   Eruption",2.)
+			if z.side==g.me:g.tribes.tell(g.me,"Volcano   /   It erupts!",2.)
 		var radius=z.r*(.64+.18*z.pulse)
 		if visuals[z.token].has("look_b"):visuals[z.token].look_b.pulse(z.pulse,z.p,.0)
 		else:g.fx.fronts.hit(z.p,g.fx.fronts.VENT,radius,z.dir.angle())
 		if g.get("aftermath"):g.aftermath.mark(z.p,"caldera",radius*.78,z.dir)
 		g.fx.burst(z.p,Color(1.72,.45,.05),1.85,19,1.1)
-		g.shake.hit("caldera",z.p)
+		g.shake.hit("caldera",z.p,1.3 if z.pulse==0 else 1.)
 		g.mixbus.spot("impact",z.p,.54,.38,z.token)
 		for j in 6:
 			var q=z.p+Vector2.from_angle(j*TAU/6.+.48*z.pulse)*radius*.69
 			if w.altitude(q)>.12:g.climate.blaze(q,.04,.62,1.9)
+		fires.trees.ignite(z.p,radius*1.45,10)
 		if g.wildlife:g.wildlife.blast(z.p,radius,31.,4.4,"caldera",1.)
 		for u in g.units.duplicate():
-			if u.ship or u.team==z.side:continue
+			if u.ship or g.tribes.is_ally(u.team,z.side):continue
 			var offset:Vector2=g.bodies.target_point(u)-z.p
 			if offset.length()<radius:
 				g.bodies.launch(u,offset.normalized()*3.84,1.34,.69,"caldera")
@@ -347,7 +348,7 @@ func _resolve(z):
 		var q:Vector2=z.p
 		var d=z.r
 		for u in g.units:
-			if u.ship or u.team==z.side:continue
+			if u.ship or g.tribes.is_ally(u.team,z.side):continue
 			var point:Vector2=g.bodies.target_point(u)
 			var distance=point.distance_to(z.p)
 			if distance<d or (distance==d and best!=null and u.id<best.id):
@@ -394,6 +395,7 @@ func step(dt):
 		if z.id=="tsunami":breaker.process(z,fires)
 		if z.id=="gale" and g.mixbus.has_method("follow"):
 			g.mixbus.follow("twister",z.p,smoothstep(.04,.77,z.age)*smoothstep(.0,.97,z.life-z.age),z.token)
+		if z.id=="gale":TWISTER.step(g,z)
 		if z.age>=z.next:
 			g.fx.hushed=KIT.takes(z.id)
 			_resolve(z)
@@ -412,7 +414,7 @@ func render():
 			weather.update(z,v)
 			continue
 		if v.has("look"):
-			if z.id=="gale":weather.update(z,v.wind)
+			if z.id=="gale" and !v.has("calm"):weather.update(z,v.wind)
 			continue
 		v.mat.set_shader_parameter("age",z.age)
 		v.mat.set_shader_parameter("remaining",z.life-z.age)

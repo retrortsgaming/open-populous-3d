@@ -36,12 +36,13 @@ static func dark_fleet(c,berth:Vector2,sea:Vector2,side:Vector2,n:int=12)->Array
 	var out=[]
 	for i in n:
 		var row=i/6
-		var q=float_at(c,off(c,berth,sea,.9+2.5*row,side,(i%6-2.5)*1.25+.4*row),sea)
+		var q=float_at(c,off(c,berth,sea,.9+4.7*row,side,(i%6-2.5)*1.75+.6*row),sea)
 		# No hull inside another one where the bay bends.
-		for turn in 12:
-			if !out.any(func(o):return o.p.distance_to(q)<1.02):break
-			q=off(c,q,sea,.22,side,-.12)
-		var b=c.boat(q,(-sea).rotated(.12*sin(i*2.3)),{"sail":1.,"lantern":false})
+		var to=(-sea).rotated(.07*sin(i*2.3))
+		for turn in 30:
+			if !out.any(func(o):return c.g.porter.abreast(q,-to.angle(),o.p,o.heading)<1.25):break
+			q=off(c,q,sea,.25,side,-.05)
+		var b=c.boat(q,to,{"sail":1.,"lantern":false})
 		K.strike(c,b)
 		out.append(b)
 	return out

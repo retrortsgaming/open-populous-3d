@@ -25,6 +25,7 @@ var pressed_at={}
 # follows another only settles, because the dusk is already there.
 var born=-9.
 var fades=false
+var drawn=-9   # the frame this kit drew a page in last
 var headless=DisplayServer.get_name()=="headless"
 
 func _init(hud):
@@ -58,7 +59,11 @@ func _init(hud):
 
 func begin(tag):
 	var before=scope
-	var idle=Time.get_ticks_msec()*.001-clock>.12
+	# Was no page to be seen in between? Counted in frames: on a slow PC the time
+	# between two pictures of the same page can be as long as you like.
+	var frame=Engine.get_frames_drawn()
+	var idle=frame-drawn>2
+	drawn=frame
 	super(tag)
 	if tag!=before or idle:
 		born=clock

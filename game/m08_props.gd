@@ -33,13 +33,27 @@ func render(_dt,sails):
 	if job and job.has_method("boats"):
 		for b in job.boats(sails.now()):sails.show(b[0],b[1],b[2],b[3],b[4])
 		return
+	for b in resting(v):sails.show(b[0],b[1],b[2],b[3],b[4])
+
+# How they lie before anybody rings: [p, heading, red, lamp, sunk].
+static func resting(v)->Array:
 	# Dark until the crews are aboard, one small lamp each while they wait.
 	# After the first stroke in years the heads come up, and the lamps with them.
 	var lamp=.8 if v.state.phase>v.route.find("v8k") else .35 if v.state.phase>v.route.find("v8j") else .0
-	for i in 3:
-		for k in 4:
-			var at=Shore.moored(i,k)
-			sails.show(at[0],at[1],false,lamp,.0)
+	return Shore.lying(v,[lamp,lamp,lamp])
+
+# Every hull of this sea by the rules, seen or not, as [place, heading]. The boats
+# of the fleet keep clear of them (arrivals_gate.gd). Kept for one tick.
+static var held=[0,-1,[],-1]
+static func hulls(v)->Array:
+	if held[0]==v.get_instance_id() and held[1]==v.state.clock and held[3]==v.state.phase:return held[2]
+	var job=v.scene_job()
+	var list=[]
+	if job and job.has_method("hulls"):list=job.hulls()
+	else:
+		for b in (job.boats(float(v.state.clock)) if job and job.has_method("boats") else resting(v)):list.append([b[0],-b[1].angle()])
+	held=[v.get_instance_id(),v.state.clock,list,v.state.phase]
+	return list
 
 # How large a raft is, against the metres of its own file. Its fire shrinks less.
 const HULL=.8

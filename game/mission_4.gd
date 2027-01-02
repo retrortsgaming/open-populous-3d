@@ -166,7 +166,7 @@ static func solid(color,rough=.9):
 	var mat=StandardMaterial3D.new()
 	mat.albedo_color=color
 	mat.roughness=rough
-	return mat
+	return preload("res://land_coat.gd").over(mat)
 
 static func part(parent,mesh,mat,at=Vector3.ZERO,turn=Vector3.ZERO,size=Vector3.ONE):
 	var node=MeshInstance3D.new()

@@ -16,15 +16,17 @@ var w
 var gear
 var mending
 var homes
-var wood=[26,26]
-var beds=[12,12]
-var completed_lodges=[0,0]
-var halls=[0,0]
-var dyes=[0,0]
-var docks=[0,0]
-var wood_in=[0,0]
-var harms=[.0,.0]
-var spent=[0,0]
+# One value for every tribe, by row.
+var wood=[]
+var beds=[]
+var completed_lodges=[]
+var halls=[]
+var dyes=[]
+var docks=[]
+var wood_in=[]
+var own_told=[] # the word that workers find work by themselves was said
+var harms=[]
+var spent=[]
 var sites=[]
 var registry={}
 var visuals={}
@@ -34,26 +36,35 @@ var cottages=[]
 var next_site=1
 var groves=[]
 var buckets={}
-var needs=[[],[]]
+var needs=[]
 var job_tick=0.
 var show_lots=false
 var selected=0
 var warn_time=0.
 var warn_work=0.
-var hand_count=[0,0]
+var hand_count=[]
 var crew_marks=[0,0]
 var last_delivered=0.
-var red_health=480.
+var red_health: # of the second hearth: tribes.gd holds it
+	get:return g.tribes.list[1].hp
+	set(v):g.tribes.list[1].hp=v
 var last_rev=-1
 var ui_tick=.0
-var finished=[0,0]
-var healed=[0.,0.]
+var finished=[]
+var healed=[]
 func _init(game):
 	g=game
 	w=g.world
 	gear=g.craft
 	mending=preload("res://mending.gd").new(self)
-	homes=[g.BASE,g.RED]
+	homes=w.homes
+	red_health=480.
+	for key in ["completed_lodges","halls","dyes","docks","wood_in","spent","hand_count","finished"]:set(key,g.tribes.row_of(0))
+	for key in ["harms","healed"]:set(key,g.tribes.row_of(.0))
+	own_told=g.tribes.row_of(false)
+	wood=g.tribes.row_of(26)
+	beds=g.tribes.row_of(12)
+	needs=g.tribes.row_of([])
 func setup():
 	Yard.warm(g,gear)
 	preload("res://turncoat_kit.gd").warm(g,gear)
@@ -65,11 +76,12 @@ func setup():
 		s.original=true
 		visuals[s.id]={"node":entry.node,"foundation":null,"frame":[],"fill":[],"addon":null}
 		if kind=="hearth":
-			var q=w.nearest(pos+Vector2(-1.97,.91))
+			var town=g.town_of(team)
+			var q=w.nearest(town.pile if town else pos+Vector2(-1.97,.91))
 			if q==null:q=pos+Vector2(1.62,1.24)
 			var root=Node3D.new()
 			add_child(root)
-			root.transform=Transform3D(w.frame(q).rotated(w.up(q),-.38),w.spot(q))
+			root.transform=Transform3D(w.frame(q).rotated(w.up(q),g.tribes.bearing(team,-.38)),w.spot(q))
 			racks.append(gear.lumber(root))
 			piles.append(q)
 			w.block(q,.51)
@@ -82,10 +94,12 @@ func gather_sites():
 	for i in w.props.size():
 		var prop=w.props[i]
 		if prop.small or prop.kind not in [w.oak,w.trees] or prop.size<.57:continue
-		var d=minf(prop.p.distance_to(g.BASE),prop.p.distance_to(g.RED))
-		if d<6.45 or d>21. or !w.passable(prop.p) or w.altitude(prop.p)<.39:continue
+		var d=INF
+		for home in w.homes:d=minf(d,prop.p.distance_to(home))
+		# In a match every tree of the map can be cut when it is clicked.
+		if d<6.45 or d>(21. if w.match_map.is_empty() else 200.) or !w.passable(prop.p) or w.altitude(prop.p)<.39:continue
 		var clear=true
-		for k in 2:
+		for k in (2 if w.match_map.is_empty() else 0):
 			var axis=g.BASE.direction_to(g.GATES[k])
 			var off=prop.p-g.BRIDGES[k]
 			if absf(off.dot(axis))<10.5 and absf(off.dot(axis.orthogonal()))<2.66:clear=false
@@ -100,12 +114,16 @@ func insert(kind,p,team,r,angle,complete=false):
 	sites.append(s)
 	registry[s.id]=s
 	return s
+# Beds under the roof of the hearth. A match on a shared map starts with nothing else, so there
+# it has room for the first people and three more.
+const HEARTH=4
+const HEARTH_SHARED=8
 func capacity():
-	beds=[4,4]
-	completed_lodges=[0,0]
-	halls=[0,0]
-	dyes=[0,0]
-	docks=[0,0]
+	beds=g.tribes.row_of(HEARTH_SHARED if g.shared and !g.world.match_map.is_empty() else HEARTH)
+	completed_lodges=g.tribes.row_of(0)
+	halls=g.tribes.row_of(0)
+	dyes=g.tribes.row_of(0)
+	docks=g.tribes.row_of(0)
 	for s in sites:
 		if s.state in ["building","ruin"]:continue
 		if s.kind=="hall":halls[s.team]+=1
@@ -114,38 +132,41 @@ func capacity():
 		if s.kind=="lodge":
 			beds[s.team]+=4*s.level
 			completed_lodges[s.team]+=1
-	g.limit=beds[0]
+	for t in g.tribes.list:
+		if g.tribes.led(t.row):t.limit=g.tribes.Edge.room(t,beds[t.row])
 	# Families we took in sleep here too, and never move out.
 	if g.get("mission") and g.mission.has_method("lodgers"):g.limit-=g.mission.lodgers()
-	for i in 2:update_pile(i)
+	for i in beds.size():update_pile(i)
 func update_pile(side):
 	if racks.size()<=side:return
 	for j in 5:racks[side][j].visible=j==0 or wood[side]>(j-1)*11
 func requirement(id):
 	if !A.allowed(id):return "Switched off in rules.cfg."
-	if id=="lookout" and lookout_count(0)>=LOOKOUT_LIMIT:
+	var side=g.row
+	if id=="lookout" and lookout_count(side)>=LOOKOUT_LIMIT:
 		var slot=false
 		for i in g.gates.size():
-			if g.gates[i].own==1 and !gate_post(i):
+			if g.tribes.holds(side,g.gates[i]) and !gate_post(i):
 				slot=true
 				break
 		if !slot:return "Four home lookouts. Secure a new gate for an outpost."
 	if g.testing:return ""
 	var item=A.ACTIONS[id]
-	if item.get("hall",false) and !halls[0]:return "Complete a hall first."
+	if item.get("hall",false) and !halls[side]:return "Complete a hall first."
 	if item.get("dye",false):
-		if !dyes[0]:return "Build a dye house first."
+		if !dyes[side]:return "Build a dye house first."
 		var full=g.covert.why() if g.get("covert") else ""
 		if full!="":return full
-	if item.get("wood",0)>wood[0]:return "You need "+str(item.wood)+" timber."
-	if item.kind in ["build","upgrade"] and hand_count[0]==0:return "Train a builder to work on this site."
-	if item.kind=="boat" and g.fleet!=null and g.fleet.count_side(0)>=6:return "Six craft already in service."
+	if item.get("wood",0)>wood[side]:return "You need "+str(item.wood)+" timber."
+	if item.kind in ["build","upgrade"] and hand_count[side]==0:return "Train a builder to work on this site."
+	if item.kind=="boat" and g.fleet!=null and g.fleet.count_side(side)>=6:return "Six craft already in service."
 	return ""
-func nearby(p,side=-1,r=0.):
+# foes: the buildings of the enemies of side, not its own.
+func nearby(p,side=-1,r=0.,foes=false):
 	var best=null
 	var d=INF
 	for s in sites:
-		if s.state=="ruin" or (side!=-1 and s.team!=side):continue
+		if s.state=="ruin" or (side!=-1 and (!g.tribes.is_enemy(side,s.team) if foes else s.team!=side)):continue
 		var dist=p.distance_to(s.p)
 		if dist<s.r+r and dist<d:
 			best=s
@@ -208,7 +229,7 @@ func gate_post(i):
 func lookout_room(p,side):
 	var i=outpost_gate(p)
 	if i>=0:
-		if g.gates[i].own!=(1 if !side else -1):return "Secure this gate before building an outpost."
+		if !g.tribes.holds(side,g.gates[i]):return "Secure this gate before building an outpost."
 		if gate_post(i):return "One outpost per gate. This gate already has one."
 	elif lookout_count(side)>=LOOKOUT_LIMIT:return "Four home lookouts. Try an outpost by a gate you hold."
 	return ""
@@ -221,11 +242,21 @@ func allowed_center(p,side,id):
 		if dist<=13.:return true
 		for gate in g.gates:
 			var d=p.distance_to(gate.p)
-			if gate.own==(1 if side==0 else -1) and d>=4.5 and d<=8.6:return true
+			if g.tribes.holds(side,gate) and d>=4.5 and d<=8.6:return true
 		return false
 	if id=="boatyard":return dist<=13.
 	return dist<=11.
-func reason(p,id,side=0):
+# People level small bumps before they build. The computer player keeps to
+# ground that is good as it is, except where all have to play by one rule.
+func levels(side):
+	return !side or g.shared
+func fits(p,id,side=g.row,factor=1.):
+	return w.plot_ground(p,id,factor) if levels(side) else w.build_ground(p,id,factor)
+const NO_LODGE="Click one of your finished lodges."
+# The lodges that can still grow.
+func growing()->Array:
+	return sites.filter(func(s):return s.kind=="lodge" and s.state=="ready" and s.level<2)
+func reason(p,id,side=g.row):
 	if id=="lookout":
 		var full=lookout_room(p,side)
 		if full!="":return full
@@ -233,7 +264,7 @@ func reason(p,id,side=0):
 	if !w.edits.is_empty():return "Wait for the earth to settle."
 	if id=="upgrade":
 		var s=nearby(p,side,.54)
-		if s==null or s.kind!="lodge":return "Click one of your finished lodges."
+		if s==null or s.kind!="lodge":return NO_LODGE
 		if s.level>=2:return "This lodge is already expanded."
 		if s.state!="ready":return "Finish the current work first."
 		return ""
@@ -248,10 +279,10 @@ func reason(p,id,side=0):
 	if h<.41:return "Choose a dry building site."
 	for pair in w.occupied:
 		if p.distance_to(pair[0])<r+pair[1]+.17:return "Leave room around existing buildings."
-	if !w.build_ground(p,id,OUTPOST_SCALE if id=="lookout" and outpost_gate(p)>=0 else 1.):
+	if !fits(p,id,side,OUTPOST_SCALE if id=="lookout" and outpost_gate(p)>=0 else 1.):
 		if id=="lookout":return "Choose level ground under the whole tower."
 		if !side and g.get("mission") and g.mission.why("terrace")!="":return "Find flatter ground by the hearth."
-		return "Find flatter ground or use Terrace."
+		return "Find flatter ground or cast Flatten Land."
 	if id=="boatyard" and !Yard.shore(g,p):return "Choose a beach with deep water beside it."
 	for u in g.units:
 		if !u.ship and u.p.distance_to(p)<r+.13:return "Move the people off the site."
@@ -358,11 +389,11 @@ func finish_view(s,fade=true):
 	if !is_instance_valid(v.node):
 		var o
 		if s.kind=="lookout":
-			var tower=g.climate.lookout(s.p,s.team==1,false)
+			var tower=g.climate.lookout(s.p,s.team,false)
 			o=tower.tower
 			g.combat.watch.commissioned(tower,s)
 		elif s.kind=="hall":
-			o=g.climate.draw_asset("longhouse",s.p,1.44,s.angle,s.team==1,.073)
+			o=g.climate.draw_asset("longhouse",s.p,1.44,s.angle,s.team,.073)
 		elif s.kind=="boatyard":
 			o=Node3D.new()
 			g.board.add_child(o)
@@ -456,7 +487,7 @@ func assembly_tick():
 				s.erase("frame_birth")
 				assembling.erase(id)
 		else:assembling.erase(id)
-func place(p,id,side=0):
+func place(p,id,side=g.row):
 	if id=="lookout" and lookout_room(p,side)!="":return false
 	var item=A.ACTIONS[id]
 	var site
@@ -482,7 +513,8 @@ func place(p,id,side=0):
 		var gate=outpost_gate(p) if id=="lookout" else -1
 		var size=OUTPOST_RADIUS if gate>=0 else item.radius
 		var factor=OUTPOST_SCALE if gate>=0 else 1.
-		if !w.build_ground(p,id,factor):return false
+		if !fits(p,id,side,factor):return false
+		if levels(side):w.prepare_plot(p,id,factor)
 		site=insert(id,p,side,size,angle)
 		if gate>=0:
 			site.outpost=gate
@@ -495,14 +527,14 @@ func place(p,id,side=0):
 	site.paid_light=0 if g.testing and !side else item.light
 	site.frame_birth=0
 	build_view(site)
-	if !side:
+	call_near(site)
+	if g.tribes.led(side):
 		selected=site.id
 		g.mixbus.fx("click",.33)
-		var word=item.title+"   /   Builders will come to the site"
-		if g.testing:word=item.title+"   /   Quick build, with builders or without"
-		elif site.has("outpost"):word="Gate outpost planned. Send a builder to the site."
-		g.inform(word,2.4)
-	call_near(site)
+		var n=g.homelife.coming(site) if g.get("homelife") else site.builders
+		var word="Quick build, with builders or without"
+		if !g.testing:word="No free builder. Press K, then right-click the site." if !n else ("1 builder is on the way" if n==1 else "%d builders are on their way"%n)
+		g.inform(("Gate outpost" if site.has("outpost") else item.title)+"   /   "+word,2.4 if n or g.testing else 4.)
 	return true
 func complete(s):
 	clear_requests(s)
@@ -518,23 +550,21 @@ func complete(s):
 	capacity()
 	g.fx.burst(s.p,g.GOLD,1.2,15,1.)
 	g.mixbus.work_hit(s.p,s.id,"finish")
-	if !s.team:
-		g.mixbus.say("camp")
-		var hall_msg="Hall complete. Archers, priests and balloons unlocked."
+	if g.tribes.here(s.team):
+		g.tribes.say(s.team,"camp")
+		var hall_msg="Hall complete. Archers, priests, the Mage and balloons unlocked."
 		if s.kind=="hall" and g.get("mission"):
 			if g.mission.why("mender")!="":hall_msg="Hall complete. You can train archers."
-			elif g.mission.why("airship")!="":hall_msg="Hall complete. You can train archers and priests."
-		g.inform("Four new beds ready." if s.kind=="lodge" else ("Dye house ready. Train a spy with Alt + 6." if s.kind=="dyehouse" else ("Boatyard ready. Craft cost less light and are repaired here." if s.kind=="boatyard" else (hall_msg if s.kind=="hall" else ("Outpost ready. Right-click it with an archer." if s.has("outpost") else "Lookout ready. The perimeter is guarded.")))),3.7)
+			elif g.mission.why("airship")!="":hall_msg="Hall complete. You can train archers, priests and the Mage."
+		g.tribes.tell(s.team,"Four new beds ready." if s.kind=="lodge" else ("Dye house ready. Train a spy in Train." if s.kind=="dyehouse" else ("Boatyard ready. Craft cost less light and are repaired here." if s.kind=="boatyard" else (hall_msg if s.kind=="hall" else ("Outpost ready. Right-click it with up to 4 archers." if s.has("outpost") else "Lookout ready. The perimeter is guarded.")))),3.7)
 	for u in g.units:
 		if u.role=="hand" and u.task=="build" and u.job==s.id:clear_job(u)
 func health(s):
 	if s.kind!="hearth":return s.hp
-	return red_health if s.team else g.hp
+	return g.tribes.list[s.team].hp
 func set_health(s,value):
 	s.hp=clampf(value,.0,s.max)
-	if s.kind=="hearth":
-		if !s.team:g.hp=s.hp
-		else:red_health=s.hp
+	if s.kind=="hearth":g.tribes.list[s.team].hp=s.hp
 func recoil(s,amount,velocity,cause):
 	# A complete watchtower has its own articulated recoil and crew.
 	# Until it is built, the vulnerable object is the timber frame.
@@ -560,28 +590,30 @@ func shield_home():
 
 func damage(s,amount,velocity=Vector2.ZERO,cause="impact",contact_made=false):
 	if s==null or s.state=="ruin" or health(s)<=0:return
-	if !s.team and g.home_guard:g.home_guard.alarm(s.p)
+	g.tribes.alarm(s.team,s.p)
 	if g.testing and !s.team and s.kind=="hearth":return
 	if s.team and s.kind=="hearth" and g.get("mission") and g.mission.shields_rival():
 		g.mission.deflect()
 		return
-	if s.team and s.kind=="lodge" and g.get("mission") and g.mission.has_method("spares") and g.mission.spares(s):return
+	if s.team and s.kind=="lodge" and g.get("mission") and g.mission.has_method("spares") and g.mission.spares(s):
+		if cause!="smoulder":g.mission.deflect(s)
+		return
 	set_health(s,health(s)-amount)
 	if s.hp>.0 and amount>.0:
 		if cause=="smoulder":return
 		g.rites.fires.strike("site",s,cause)
 		recoil(s,amount,velocity,cause)
 	s.touched=g.elapsed
-	if !s.team:
+	if s.kind=="hearth" and g.tribes.led(s.team):g.tribes.tribe(s.team).home_flash=.46
+	if g.tribes.here(s.team):
 		if s.kind=="hearth":
-			g.home_flash=.46
 			if g.elapsed-g.hit_time>9.:
 				g.hit_time=g.elapsed
-				g.mixbus.say("danger",true)
-				g.inform("The hearth is burning!    Space   Home",4.)
+				g.tribes.say(s.team,"danger",true)
+				g.tribes.tell(s.team,"The hearth is burning!    Space   Home",4.)
 		elif g.elapsed>warn_time:
 			warn_time=g.elapsed+7.
-			g.inform("Your "+A.ACTIONS[s.kind].title.to_lower()+" is under attack.",2.7)
+			g.tribes.tell(s.team,"Your "+A.ACTIONS[s.kind].title.to_lower()+" is under attack.",2.7)
 	if cause!="punch":g.mixbus.spot("hit",s.p,.55,.26,430000+s.id)
 	if s.hp>.0 and !contact_made and g.visible_at(s.p) and !g.contact(s.p,cause,velocity,1.56,.14):
 		g.fx.burst(s.p,Color("#d49e63"),.61,5,.35)
@@ -661,13 +693,13 @@ func collapse(s,salvage=false,velocity=Vector2.ZERO,cause="impact"):
 	visuals.erase(s.id)
 	capacity()
 func unspent_refund(s)->Vector2i:
-	if !s or s.team or s.kind=="hearth" or s.state not in ["building","upgrading"] or s.duration<=.0:return Vector2i.ZERO
+	if !s or !g.tribes.led(s.team) or s.kind=="hearth" or s.state not in ["building","upgrading"] or s.duration<=.0:return Vector2i.ZERO
 	var unspent=clampf(1.-s.progress/s.duration,.0,1.)
 	return Vector2i(floori(s.paid*unspent*.8),floori(s.paid_light*unspent*.8))
 
 func salvage(s)->Vector2:
 	var raw=unspent_refund(s)
-	return Vector2(raw.x,minf(raw.y,maxf(.0,150.-g.mana)))
+	return Vector2(raw.x,minf(raw.y,maxf(.0,150.-g.tribes.list[s.team].mana)))
 
 func refund_label(amount)->String:
 	if amount>.0 and amount<.01:return "<0.01"
@@ -677,15 +709,16 @@ func refund_label(amount)->String:
 	return "%.2f"%amount
 
 func bring_back(s):
-	if s.team or s.kind=="hearth" or s.state not in ["building","upgrading"]:return
+	if !g.tribes.led(s.team) or s.kind=="hearth" or s.state not in ["building","upgrading"]:return
 	# Keep the actual credit in double precision. A display vector
 	# could leave 149.999999 light instead of reaching the cap.
 	var value=unspent_refund(s)
 	var lumber=value.x
-	var before=g.mana
-	wood[0]+=lumber
-	g.mana=minf(150.,g.mana+value.y)
-	var light=refund_label(g.mana-before)
+	var home=g.tribes.tribe(s.team)
+	var before=home.mana
+	wood[s.team]+=lumber
+	home.mana=minf(150.,home.mana+value.y)
+	var light=refund_label(home.mana-before)
 	if s.state=="upgrading":
 		var pending=s.has("frame_done")
 		disband(s,pending)
@@ -698,14 +731,15 @@ func bring_back(s):
 			v.frame=[]
 			v.fill=[]
 	else:collapse(s,true)
-	update_pile(0)
+	update_pile(s.team)
 	g.mixbus.spot("carry",s.p,.42,.3)
 	g.inform("Site cancelled   /   %d timber and %s light salvaged"%[lumber,light])
 func cancel_site():
+	if g.orders.hold("cancel_site"):return true
 	if g.get("journal_hook"):g.trace_intent("cancel_site")
 	if !registry.has(selected):return false
 	var site=registry[selected]
-	if site.team or site.state not in ["building","upgrading"]:return false
+	if site.team!=g.row or site.state not in ["building","upgrading"]:return false
 	bring_back(site)
 	return true
 
@@ -745,8 +779,8 @@ func setup_unit(u):
 func disengage(u):
 	# A save is possible immediately after a fatal hit. Start the
 	# opposing return timer on that tick, even before its next decision.
-	if u.hero and u.team and u.hp<=.0 and g.tide:
-		g.tide.rival.s.returning=14.
+	if u.hero and !g.tribes.led(u.team) and u.hp<=.0 and g.tide:
+		g.tide.rival.s.returning=A.RIVAL_RETURN
 	if u.role!="hand":return
 	hand_count[u.team]=maxi(0,hand_count[u.team]-1)
 	clear_job(u)
@@ -913,7 +947,7 @@ func destination(u,p,rad,tree=null,preview=false):
 # player order or a damaged hearth still takes priority over scoring.
 func reserve(side=0)->int:
 	var t=g.tide
-	if !t or (g.testing and (!side or g.mission)) or t.until>t.HOLD+.0001 or t.held[side]<=.0:return 0
+	if !t or g.shared or (g.testing and (!side or g.mission)) or t.until>t.HOLD+.0001 or t.held[side]<=.0:return 0
 	if t.held[side]+t.until<t.HOLD-.0001 or t.force[side]<t.WEIGHT or t.force[1-side]:return 0
 	if g.gates[t.mark].own!=1-2*side:return 0
 	return t.PRICE
@@ -945,6 +979,8 @@ func assign_build(u,s,forced=false,preview=false):
 	s.builders+=1
 	return true
 func call_near(s):
+	# Those who only stand about go first, then the ones at the trees.
+	if g.get("homelife"):g.homelife.call_to(s)
 	var ready=[]
 	for u in g.units:
 		if u.team!=s.team or u.role!="hand" or !u.auto_work or u.cargo or u.transport or u.ship:continue
@@ -956,7 +992,9 @@ func call_near(s):
 		return first<second or (first==second and a.id<b.id))
 	for u in ready:
 		if s.builders>=ATTEND:break
+		if g.get("homelife") and g.homelife.coming(s)>=ATTEND:break
 		assign_build(u,s)
+	if s.state!="ready" and g.get("homelife"):g.homelife.call_carriers(s)
 func assign_wood(u,lot,forced=false,preview=false):
 	if lot.reserve and lot.reserve!=u.id:return false
 	if lot.stock<=0 or w.altitude(lot.p)<.29 or w.props[lot.i].get("cleared",false):return false
@@ -973,7 +1011,7 @@ func assign_wood(u,lot,forced=false,preview=false):
 	lot.reserve=u.id
 	return true
 func work_group(all_land=false)->Array:
-	var eligible=func(u):return !u.team and accepts_work(u) and u.stun<=.0 and !u.garrison and !u.reserved_watch
+	var eligible=func(u):return u.team==g.row and accepts_work(u) and u.stun<=.0 and !u.garrison and !u.reserved_watch
 	var group=g.chosen.filter(eligible)
 	return g.units.filter(eligible) if all_land or group.is_empty() else group
 
@@ -989,6 +1027,7 @@ func call_to_work():
 			g.waypoints.cancel(u)
 			clear_job(u)
 			u.auto_work=true
+		u.own_work=false
 		if u.task=="":u.next_job=.0
 	g.mixbus.say("jobs")
 	g.inform("Builders at work   /   %d"%group.size())
@@ -996,7 +1035,7 @@ func call_to_work():
 # New maritime chapters can use their established beachhead as a supply
 # point. Keep the existing village piles and harvest radius everywhere else.
 func supply_point(u,fallback):
-	if u.team or !w.profile.has("harbour") or !g.fleet:return fallback
+	if !g.tribes.led(u.team) or !w.profile.has("harbour") or !g.fleet:return fallback
 	return g.fleet.passage.supply_point(u,fallback)
 
 func queue_delivery(u,kind,id,preview=false):
@@ -1019,6 +1058,7 @@ func queue_delivery(u,kind,id,preview=false):
 	g.waypoints.cancel(u)
 	u.auto_work=true
 	u.next_job=.0
+	u.own_work=false
 	u.after_delivery={"kind":kind,"id":id}
 	return true
 
@@ -1031,9 +1071,9 @@ func follow_up(u,request):
 		var lot=buckets.get(request.id)
 		if lot and (assign_wood(u,lot,true) or fetch_tree(u,lot.p,true)):return
 	u.next_job=.0
-	if !u.team and g.elapsed>warn_work:
+	if g.tribes.here(u.team) and g.elapsed>warn_work:
 		warn_work=g.elapsed+5.
-		g.inform("Job unavailable after delivery. Builder looking for work.",2.7)
+		g.tribes.tell(u.team,"Job unavailable after delivery. Builder looking for work.",2.7)
 
 func clear_requests(site):
 	for u in g.units:
@@ -1050,7 +1090,7 @@ func work_order(p):
 func work_at(p,preview):
 	var group=g.chosen.filter(func(u):return u.role=="hand" and !u.ship)
 	if group.is_empty():return "" if preview else false
-	var site=nearby(p,0,.62)
+	var site=nearby(p,g.row,.62)
 	if site and site.state=="ready" and health(site)>=site.max:site=null
 	var lot=lot_at(p) if !site else null
 	if !site and !lot:return "" if preview else false
@@ -1063,6 +1103,7 @@ func work_at(p,preview):
 		if accepted:
 			if preview:return action
 			g.waypoints.cancel(u)
+			u.own_work=false
 			now+=1
 	for u in group:
 		if !u.cargo:continue
@@ -1090,8 +1131,11 @@ func lot_at(p):
 			distance=d
 			nearest=lot
 	return nearest
+func own_store()->int:
+	return CAP if g.get("mission") else g.homelife.STORE
 func fetch_tree(u,preferred=null,forced=false,preview=false):
-	if wood[u.team]>=CAP and !forced:return false
+	var own=u.get("own_work",false)
+	if !forced and wood[u.team]>=(CAP if !own else own_store()):return false
 	var center=preferred if preferred!=null else supply_point(u,homes[u.team])
 	var nearby_lots=[]
 	for lot in groves:
@@ -1100,8 +1144,12 @@ func fetch_tree(u,preferred=null,forced=false,preview=false):
 		var value=lot.p.distance_squared_to(center)*.63+lot.p.distance_squared_to(u.p)*.37
 		nearby_lots.append([value,lot])
 	nearby_lots.sort_custom(func(a,b):return a[0]<b[0] or (a[0]==b[0] and a[1].i<b[1].i))
-	for j in mini(9,nearby_lots.size()):
+	var tries=0
+	for j in mini(24 if own else 9,nearby_lots.size()):
+		if own and !forced and g.homelife.danger(u.team,nearby_lots[j][1].p):continue
 		if assign_wood(u,nearby_lots[j][1],forced,preview):return true
+		tries+=1
+		if tries>=9:break
 	return false
 func find_work(u):
 	var side=u.team
@@ -1113,6 +1161,7 @@ func find_work(u):
 		u.next_job=3.
 		return
 	for s in needs[side]:
+		if u.get("own_work",false) and g.homelife.danger(side,s.p):continue
 		if s.builders<ATTEND and assign_build(u,s):return
 	if !fetch_tree(u):u.next_job=3.+.16*(u.id%7)
 func grow(dt):
@@ -1133,7 +1182,7 @@ func sweep():
 		if lot and lot.stock>0 and lot.reserve==u.id and w.altitude(lot.p)>=.27:continue
 		clear_job(u)
 		u.next_job=.0
-	needs=[[],[]]
+	needs=g.tribes.row_of([])
 	for s in sites:
 		if s.state=="ruin" or health(s)<=.0:continue
 		if s.state!="ready":
@@ -1141,7 +1190,7 @@ func sweep():
 		elif health(s)<s.max-.1 and repair_funds(s):
 			if s.kind=="hearth":needs[s.team].push_front(s)
 			else:needs[s.team].append(s)
-	for side in 2:update_pile(side)
+	for side in needs.size():update_pile(side)
 func act(u,task,p,dt):
 	var aim=w.spot(p)
 	if task=="wood":aim=trunk(w.props[u.job],w.altitude(u.p)+.012+EDGE.y)[0]
@@ -1192,7 +1241,7 @@ func work(u,dt):
 		u.pack.visible=u.cargo>0
 		update_pile(side)
 		g.mixbus.spot("carry",u.p,.32,.5,u.id)
-		if !side:last_delivered=g.elapsed
+		if side==g.me:last_delivered=g.elapsed
 		var request=u.get("after_delivery",{})
 		clear_job(u)
 		follow_up(u,request)
@@ -1232,7 +1281,9 @@ func work(u,dt):
 			clear_job(u)
 		return
 	var s=registry.get(u.job)
-	if s==null or s.state=="ruin" or u.p.distance_to(s.p)>s.r+1.21:
+	# Homes of a shared match lie far out, where a step on the map is shorter on
+	# the ground: the far corner of a frame was out of reach there.
+	if s==null or s.state=="ruin" or u.p.distance_to(s.p)>s.r+(1.95 if g.shared else 1.21):
 		clear_job(u)
 		return
 	if u.task=="build":
@@ -1268,7 +1319,7 @@ func work(u,dt):
 	if u.task=="build":
 		if s.state not in ["building","upgrading"]:clear_job(u);return
 		# In test mode the site goes up by itself, see quicken(). They only help it look so.
-		if !g.testing or side:advance(s,dt*build_rate(s.builders))
+		if !g.testing or side:advance(s,dt*build_rate(s.builders)*g.tribes.pace(side))
 	elif u.task=="repair":
 		if s.credit<=.0:
 			wood[side]-=1

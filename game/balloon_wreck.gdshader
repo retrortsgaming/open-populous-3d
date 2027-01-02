@@ -1,5 +1,6 @@
 shader_type spatial;
 render_mode cull_disabled;
+#include "res://land_air.gdshaderinc"
 global uniform float tide_radius;
 global uniform vec4 bounce;
 global uniform vec4 amber_edge;
@@ -7,6 +8,7 @@ uniform sampler2D map:source_color,filter_linear_mipmap_anisotropic;
 uniform sampler2D field:filter_nearest,repeat_enable;
 uniform vec4 climate;
 uniform bool red=false;
+uniform vec3 banner=vec3(0.);
 uniform vec4 fit;
 uniform vec4 cuts[14];
 // Three columns of each rigid transform with translation in W. The last
@@ -134,9 +136,9 @@ void fragment(){
 	if(!FRONT_FACING)NORMAL=-NORMAL;
 	vec3 albedo=texture(map,UV).rgb;
 	vec3 c=albedo;
-	if(red){
+	if(red || banner.g>.0001){
 		float dye=smoothstep(.03,.13,albedo.b-albedo.r);
-		c=mix(c,vec3(.65,.029,.012)*(.28+albedo.b),dye);
+		c=mix(c,(red?vec3(.65,.029,.012):banner*.8)*(.28+albedo.b),dye);
 	}
 	float grain=dot(albedo,vec3(.27,.58,.15));
 	vec2 q=vec2(local.x+.63*local.z,local.y+.31*local.z);
@@ -169,4 +171,5 @@ void fragment(){
 	EMISSION+=vec3(.103,.047,.012)*(shoulder*shoulder*sunward);
 	SPECULAR=.13;
 	EMISSION+=flare*vec3(2.4,.51,.069)*(.35+fleck)*smoothstep(.0,.052,age);
+	EMISSION+=land_air(VERTEX,VIEW,VIEW_MATRIX);
 }

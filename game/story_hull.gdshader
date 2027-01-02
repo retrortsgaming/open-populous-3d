@@ -1,5 +1,6 @@
 shader_type spatial;
 render_mode cull_disabled,diffuse_burley;
+#include "res://land_air.gdshaderinc"
 // The skiff as a wreck. COLOR.r is the way down from the gunwale, COLOR.g the
 // outer planking, COLOR.b shade. The strake is paint that has been out in the
 // weather for years: it follows the planks, flakes off along them and is gone
@@ -47,4 +48,5 @@ void fragment(){
 	SPECULAR=.12;
 	float glow=(1.-smoothstep(.0,.055,edge))*smoothstep(.05,.3,burn)*(1.-smoothstep(.86,.99,burn));
 	EMISSION=c*bounce.rgb*.05+vec3(2.1,.42,.05)*glow*(.6+.4*sin(time*3.+at.x*9.));
+	EMISSION+=land_air(VERTEX,VIEW,VIEW_MATRIX);
 }

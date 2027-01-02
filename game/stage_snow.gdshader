@@ -1,5 +1,6 @@
 shader_type spatial;
 render_mode diffuse_burley,specular_disabled,cull_disabled;
+#include "res://land_air.gdshaderinc"
 // A second skin over a model: only where it looks up, a finger thick, with a
 // soft broken edge.
 uniform float deep=.012;
@@ -26,4 +27,5 @@ void fragment(){
 	ALBEDO=mix(vec3(.44,.52,.66),vec3(.80,.86,.95),k);
 	NORMAL=normalize(mix(NORMAL,(VIEW_MATRIX*vec4(sky,0.)).xyz,.5));
 	ROUGHNESS=.9;
+	EMISSION+=land_air(VERTEX,VIEW,VIEW_MATRIX);
 }

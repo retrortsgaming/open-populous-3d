@@ -27,15 +27,17 @@ const ROWS={
 	"spell_kit":["Spell kit","Shared smoke, debris, light pool and ground marks. Off = every spell of build 44"],
 	"look_upwell":["Upwell","The sea floor breaks the surface with spray, runoff and wet boulders"],
 	"look_undertow":["Undertow","The sea folds in and turns a real whirlpool, with foam and wreckage"],
+	"undertow_sea":["Undertow stirs the sea","Swell rings run far out from the whirlpool, with ripples, broken crests, spray at the coast and rocking boats. Off: the whirlpool from before, in a calm sea.","live"],
 	"look_skyfire":["Skyfire","One heavy stroke, return stroke, dust, and a glowing black star in the ground"],
-	"look_bloom":["Bloom","Shoots and flowers break the soil, and stay for a minute and a half"],
+	"look_bloom":["Heal","Shoots and flowers break the soil, and stay for a minute and a half"],
 	"look_gale":["Gale","A wall of dust and leaves comes first, then a leaning column of torn earth"],
-	"look_ward":["Ward","A shell of ivory plates that shows where it is struck"],
+	"look_tornado":["Tornado","The gale has a real inside: dark core, torn sheath, rolling foot, thrown debris, in the colour of its ground. Off: the dust cards from before"],
+	"look_ward":["Shield","A shell of ivory plates that shows where it is struck"],
 	"look_firestorm":["Firestorm","Burning stones with smoke trails, craters, embers and black smoke"],
 	"look_earthquake":["Earthquake","The ground tears open in tilted plates, behind a curtain of dust"],
-	"look_miasma":["Miasma","Heavy olive fog that creeps over dying grass"],
-	"look_shove":["Surge","A dust front that fans out and sweeps the ground"],
-	"look_kinship":["Kinship","A warm wave of lamp light from hand to heart"],
+	"look_miasma":["Poison Cloud","Heavy olive fog that creeps over dying grass"],
+	"look_shove":["Shockwave","A dust front that fans out and sweeps the ground"],
+	"look_kinship":["Call Settlers","A warm wave of lamp light from hand to heart"],
 	"story_score":["The score","A piece for each mission, battle music in three strengths, an ending for every result. Off: the ten shuffled tracks alone.","restart"],
 	"snd_takes":["New recorded takes","New recordings of the alarm and the horn, of hits, swings, steps, falls and quiet spells","restart"],
 	"snd_beds":["Places sound different","Own beds for wind, snow, rain and fire, for the village, the harbour and the night shore","restart"],
@@ -43,6 +45,7 @@ const ROWS={
 	"snd_magic":["Layered magic","Every spell gathers, travels, lands and settles","restart"],
 	"snd_space":["Far sounds are far","Distant effects lose their top and gain a little open air","restart"],
 	"snd_scene":["Scenes you can hear","Story scenes sound with flames and rising lanterns, with hugs, landing boats and glad crowds"],
+	"build_holo":["Where to build","A fine green outline and grid show free ground. Off: a soft glow."],
 	"panel":["Carved interface","Walnut, gold and cloth panels, relief icons, clearer spell states, tracker, story card and notes. Off returns the yellow build 44 panel.","live"],
 	"rail_wood":["Left panel: Wood","The dark wood panel of the first build 45. Off, the left panel is the yellow one of build 44.","live"],
 	"panel_map":["Shaded minimap","Relief, forest, shallows and foam on the small map, with a view wedge and attack ring.","live"],
@@ -72,15 +75,15 @@ const ROWS={
 	"crowd_fall":["Falling with the army","The thrown, dying and rising stay in the instanced army, without a skeleton each. Same motion. Needs the C++ army."],
 	"hit_sparks":["Blows that spark","Hot sparks from melee and arrow hits, never thinner than a pixel"],
 	"look_tsunami":["Tsunami","A solid wall of water with a throwing lip, foam run-up, driftwood, drained pools."],
-	"look_caldera":["Caldera","Raw rock cone, crusting lava tongues, ash column with lightning, rubble skirt."],
+	"look_caldera":["Volcano","Raw rock cone, crusting lava tongues, ash column with lightning, rubble skirt."],
 	"look_tempest":["Tempest","A storm shelf joined to a darkened sky, hanging rain, six forked strokes, wet ground."],
-	"look_veil":["Veil","A lit bank of mist with a clear edge and dew, instead of light hoops."],
+	"look_veil":["Hiding Mist","A lit bank of mist with a clear edge and dew, instead of light hoops."],
 	"look_recall":["Homeward","Travellers rise as small flames, and cross the sky to the hearth."],
 	"look_hornets":["Hornets","One dark swarm body that leaves the hand, splits and wraps."],
 	"look_purify":["Purify","A falling drop, a ring of clear water, flowers and a short sunlit rain."],
-	"look_terrace":["Terrace","Pressed soil with a cut rim, dust and rolling clods."],
+	"look_terrace":["Flatten Land","Pressed soil with a cut rim, dust and rolling clods."],
 	"look_rally":["Rally","A banner of light and a drum beat of dust, with a pressed ring."],
-	"look_echo":["Echo","A shadow gathers and fills with pale light; it leaves as falling leaves of light."],
+	"look_echo":["Decoy","A shadow gathers and fills with pale light; it leaves as falling leaves of light."],
 	"look_trance":["Trance","Grass laid in a spiral, violet threads, moths of light round each captive."],
 	"look_osprey":["Osprey","Larger bird with slow heavy wing beats, dust and feathers on each strike."],
 	"story_scenes":["Story scenes","Scenes are staged in the game world: openings, mid scenes, and endings instead of the old victory fly-in"],
@@ -94,6 +97,8 @@ const ROWS={
 	"fast_cores":["Fast processor cores","The game asks Windows for the fast cores, on processors that have both kinds. Nothing in the picture changes.","live"],
 	"smooth_walk":["Smooth walking","People move on every frame, not only on the 40 battle steps a second. Needs the C++ army."],
 	"shore_grave":["The pilot's stones","Mission 5: the empty grave is a ring of beach stones, round a low bed of earth"],
+	"furled_sails":["Sails that roll up","A boat at rest carries its sail as a tied roll of cloth. It drops, unrolls and fills with wind"],
+	"calm_snow":["Calm snowfall","Snow comes down slowly, sways and drifts in soft gusts"],
 	"shore_timber":["Mast on the shoulder","Mission 5: the pilot carries the spar on his shoulder, on the way to Reach"],
 }
 # These looks start off, and that part of the picture stays build 44.
@@ -151,8 +156,13 @@ static func overlay(rows:Dictionary,path:String):
 	for id in cfg.get_section_keys("looks"):
 		if rows.has(id):rows[id]=bool(cfg.get_value("looks",id))
 
+# Two looks also decide how boats are built and which trees grow. While a match
+# with other people runs they are on for everybody (rules.gd).
+static var pinned=[]
+
 static func on(id:String)->bool:
 	if !ready:boot()
+	if id in pinned:return true
 	if peek and when(id)=="live":return false
 	return table.get(id,false)
 

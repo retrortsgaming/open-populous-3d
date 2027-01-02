@@ -1,5 +1,6 @@
 shader_type spatial;
 render_mode cull_disabled,diffuse_burley;
+#include "res://land_air.gdshaderinc"
 // Small cloth that was modelled, draped and painted beforehand. The folds are
 // in the mesh; the wind only travels through them. COLOR.rgb is the shade
 // between the folds, COLOR.a how far the wind may move this point.
@@ -49,4 +50,5 @@ void fragment(){
 	SPECULAR=.08;
 	BACKLIGHT=c*vec3(1.,.90,.76)*.55*thin;
 	EMISSION=c*(bounce.rgb*.05+.03+.13*night*thin);
+	EMISSION+=land_air(VERTEX,VIEW,VIEW_MATRIX);
 }

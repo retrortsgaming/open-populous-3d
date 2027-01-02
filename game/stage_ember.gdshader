@@ -1,5 +1,6 @@
 shader_type spatial;
 render_mode diffuse_burley,specular_disabled;
+#include "res://land_air.gdshaderinc"
 // One coal of a line drawn with embers (stage_drawing.gd): a broken lump with a
 // black crust, fire in its cracks and a little ash on top. No two are equally
 // hot, and the heat wanders along the line.
@@ -42,4 +43,5 @@ void fragment(){
 	vec3 fire=mix(vec3(.55,.032,.003),vec3(1.,.20,.018),smoothstep(.10,.60,heat*glow));
 	fire=mix(fire,vec3(1.,.47,.085),smoothstep(.72,1.25,heat*glow));
 	EMISSION=fire*glow*(.55+1.45*heat)*(.72+.42*grain)*gain+vec3(.24,.022,.002)*heat*gain;
+	EMISSION+=land_air(VERTEX,VIEW,VIEW_MATRIX);
 }

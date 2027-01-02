@@ -2,7 +2,8 @@ extends "res://kinds/base.gd"
 
 # Two red lodges. The one by the water goes to the sea. The other has two
 # lights in the window, and one more: people are shut in there. No power
-# lands on that roof until three of ours have opened the door by hand.
+# lands on that roof until three of ours have opened the door by hand. Which
+# of the two comes first is up to the player.
 # aux: held (site id), fell, door (work), out (tick), f<j> the people freed.
 const Shore=preload("res://m08_shore.gd")
 const AT_DOOR=2.7
@@ -43,7 +44,7 @@ func opened():return aux("out")>0
 func spares(site0):return !opened() and site0.id==aux("held")
 func forbids(id,p):
 	if opened() or id not in BIG or p.distance_to(house().p)>=6.:return ""
-	return "There are people behind that window."
+	return "Our people are locked in there. Open its door first."
 func turned_away(id,p):
 	if forbids(id,p)!="":v.tale.event("aim_held")
 
@@ -56,8 +57,8 @@ func step():
 		_turn_out()
 	if aux("fell")>0 and s().clock-a.fell>=SOON:v.tale.event("aim_held")
 	if !opened():
-		# Nobody tries the door before somebody has looked at the window.
-		if "v8f:aim_held" not in s().fired:return
+		# Whoever stands there looks at the window first.
+		if at_door().size()>=3:v.tale.event("aim_held")
 		if at_door().size()>=3 and foes(house().p,4.)==0:
 			a.door=aux("door")+1
 			if int(a.door)%36==1:g.mixbus.spot("hut",house().p,.4,.3,7700)
@@ -100,14 +101,21 @@ func target():
 	if o!=null:return o.p
 	return house().p
 func working():return !opened() and aux("door")>0 and at_door().size()>=3
+func lacking():return !opened() and v.short_handed(house().p,3)
 func hint():
-	if other()!=null:return ""
+	if lacking():return v.more_over()
+	if other()!=null:
+		if opened():return "Everyone is out of the other one. Now bring down both lodges."
+		if at_door().is_empty():return "Bring down the marked lodge. People are locked in the one with the lights: open its door with three of ours."
 	if !opened():
-		if foes(house().p,4.)>0 and near(house().p,9.).size()>0:return "Clear the soldiers from the house first."
-		return "People are locked in there. Stand three of ours at the door until it opens."
-	return "Everyone's out. Now bring the house down." if standing_held() else "They're running for the boats."
+		if foes(house().p,4.)>0 and near(house().p,9.).size()>0:return "First beat the soldiers around this house."
+		return "People are locked in here. Keep three of ours at the door until they are out."
+	return "Everyone is out. Now bring this house down." if standing_held() else "They're running for the boats."
+# Nothing has moved for a while: the one thing to do now stays on the bottom line.
+func banner():return hint() if v.tale.help_text()!="" else ""
+
 func progress():
-	if other()!=null:return "%d still stand"%v.standing().size()
+	if other()!=null and (opened() or at_door().is_empty()):return "%d of 2 lodges down"%(2-v.standing().size())
 	if !opened():return "%d / 3 at the door"%mini(3,at_door().size())
 	return "Bring it down" if standing_held() else "They're out"
 func headline():return "" if other()!=null or opened() else "Two lights, and one more"

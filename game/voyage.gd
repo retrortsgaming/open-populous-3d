@@ -570,11 +570,21 @@ func _find_camps():
 func shields_rival():
 	return !g.testing and !state.shield_open
 
-func deflect():
+func deflect(site=null):
 	if state.clock<state.barrier_until:return
 	state.barrier_until=state.clock+5*HZ
+	if site is Dictionary and site.get("kind","")=="lodge":
+		g.fx.ritual(site.p,6,1.8)
+		g.inform(_spared(),4.)
+		return
 	g.fx.ritual(g.RED,6,2.4)
-	g.inform("The hearth is warded. "+headline()+".",2.65)
+	g.inform("The red hearth can't be hurt yet. Follow the goal at the top first.",3.5)
+
+# Why a red lodge takes no harm now, and what to do instead (mission 8).
+func _spared():
+	if action()=="windows":return "People are locked in there. Stand three of ours at the door."
+	if state.phase<=route.find("v8j"):return "That lodge can wait. Free the crews first."
+	return "That lodge can wait. Take the bell at East first."
 
 func _enter():
 	state.begin_phase=true
@@ -1055,7 +1065,7 @@ func _overhear():
 	state.aux.overheard=state.wave+1
 	g.clickmark=open_beach(destination(),state.wave)
 	g.marking=2.4
-	g.inform("The Needle hums towards a beach. That's where they'll come in.",5.)
+	g.inform("Enemy boats will land on the marked beach. Send your people there!",5.)
 	trace(["overheard",state.wave+1,g.clickmark])
 
 func _ridge_watch():
@@ -1144,8 +1154,7 @@ func _bell_guarded():
 	if !secure(1):return false
 	var t=_east_sentry()
 	if !t or t.station!="manned" or !t.gunner:return false
-	var guard=g.by_id(t.gunner)
-	return guard!=null and !guard.team and guard.hp>.0 and guard.role=="slinger" and guard.garrison==t.id and !guard.trance and !guard.get("mustered",false)
+	return g.combat.watch.crew.people(t).any(func(guard):return !guard.team and guard.hp>.0 and guard.role=="slinger" and !guard.trance and !guard.get("mustered",false))
 
 func _done():
 	var j=scene_job()
@@ -1238,10 +1247,12 @@ func _settled():
 
 func target():
 	var j=scene_job()
+	if j and j.has_method("lacking") and j.lacking():return ferry_point()
 	if j:return j.target()
 	match action():
 		"march":
 			var guide=_traveller()
+			if guide and short_handed(guide.p,_companions()):return ferry_point()
 			if guide:return _guide_post(guide)
 			return state.head
 		"homeward":return g.fleet.homeward_target()
@@ -1308,6 +1319,30 @@ func _working():
 				if z.p.distance_squared_to(destination())<=SIGNAL_DIST*SIGNAL_DIST and z.members.size()>=2:return true
 	return false
 
+# Nothing has moved for a while, and somebody can do something about it.
+func stalled():
+	return !state.end and !silent() and tale.stuck()
+
+# How many of ours can walk to p, or are on the water already. Counted once a second.
+var walkers=[-1,Vector2.ZERO,0]
+func on_shore(p):
+	var now=int(state.clock)/HZ
+	if walkers[0]!=now or walkers[1].distance_squared_to(p)>4.:
+		var n=0
+		for u in g.units:
+			if u.team or u.hp<=.0 or u.role=="echo" or u.get("mustered",false):continue
+			if u.ship or w.reachable(u.p,p):n+=1
+		walkers=[now,p,n]
+	return walkers[2]
+# Across the sea, and too few of us left there to do what the step asks for.
+func short_handed(p,need):
+	return index in [4,7] and on_shore(p)<need
+func more_over():
+	return "Too few of ours across the water. Sail more over from home." if transport(false) else "Too few of ours across the water. Build a skiff at home and sail more over."
+func ferry_point():
+	var c=transport(false)
+	return c.p if c else g.fleet.expedition_port()
+
 func hint():
 	var j=scene_job()
 	if j:
@@ -1315,8 +1350,13 @@ func hint():
 		if own!="":return own
 	if index==1 and action() in ["beacon","march","defend"] and w.edits.is_empty() and !tale.road_up() and !w.reachable(g.BASE,destination()):
 		if action()!="march" or !_road_ahead():return "The road is under water. Raise it again with Upwell."
+	# What is exactly right for this moment comes before the general help.
 	var plain=tale.help_text()
-	if plain!="":return plain
+	var exact=_exact_hint(plain!="")
+	if exact!="":return exact
+	return plain if plain!="" else ScriptBook.POINTER[page()]
+
+func _exact_hint(stuck):
 	match action():
 		"homeward":return g.fleet.homeward_hint()
 		"sentinel":
@@ -1343,19 +1383,21 @@ func hint():
 			if !archers() and !town.halls[0]:return "Rebuild the hall to train another Archer."
 			if archers():return "Select an Archer and send them into the blue lookout."
 		"camps":
-			if g.limit<=g.player_count:return "Make space in a lodge so the family can join you."
+			if g.omens.places()<=0:return g.omens.FULL
 		"march":
+			var person=_traveller()
+			if person and short_handed(person.p,_companions()):return more_over()
 			if state.horn>state.clock:return "Stay beside the traveller until they can walk again."
 			if state.reached<_companions():return "Bring %d escorts to the traveller in green."%_companions()
 		"landed":
 			if !transport(false):return "Launch another skiff at the cove beside your village."
-			return g.fleet.expedition_status()+". Board at home and land at Reach."
+			if !stuck:return g.fleet.expedition_status()+". Board at home and land at Reach."
 		"defend":
 			if state.wave==0:return "Bring two defenders to the marked position."
 			if state.wave==quota() and !_hostile():return "Return to the shelter to make sure everyone is safe."
 		"front":
 			if front.wave()==3 and front.status()=="Navigator to Crown":return "Bring the Navigator or six of your own fighters to Crown."
-	return ScriptBook.POINTER[page()]
+	return ""
 
 func instruction():
 	if state.end:return {}
@@ -1387,7 +1429,7 @@ func progress():
 		"visit":return "%d / %d here"%[_anchored(destination(),5.3,goal),goal]
 		"beacon":return "%s   %d%%"%[task_row().site.capitalize(),roundi(100.*maxf(0.,g.gates[gate_index()].v))]
 		"march":
-			if state.reached<_companions():return "Needs %d escorts"%_companions()
+			if state.reached<_companions():return "%d of %d escorts"%[mini(state.reached,_companions()),_companions()]
 			return "To "+task_row().site.capitalize()
 		"defend":return "Raid %d / %d"%[state.wave,goal] if state.wave else "Take position"
 		"rout":return "%d left"%state.foes.size()

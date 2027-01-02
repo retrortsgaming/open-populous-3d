@@ -23,16 +23,20 @@ var age=0.
 var tick=0.
 var dominant=0
 var made=false
+var shut=false  # a shared match goes without: it would only pay blue
 var report=""
 func _init(game):
 	g=game
 	w=g.world
+	shut=g.shared
 	center=w.BASIN
 	foam=preload("res://boat_wake.gd").new(g)
 	rng.seed=w.layout+1001
 func close(p):
+	if shut:return false
 	return p.distance_to(center)<26.
 func active_view():
+	if shut:return false
 	return center.distance_to(g.centre)<32.
 func tint(o,kind,side):
 	var key=kind+str(side)
@@ -59,6 +63,7 @@ func seat(tower,row):
 	row.erase("tower")
 
 func setup():
+	if shut:return
 	var c=g.climate
 	var face=c.draw_asset("oracle",center,1.165,-.15,false,.12)
 	w.block(center,.84)
@@ -224,7 +229,7 @@ func warm(count):
 		soldier(floori(i/36.),i%36)
 
 func muster():
-	if made:return
+	if made or shut:return
 	warm(144)
 	troops=staged
 	staged=[]
@@ -269,6 +274,7 @@ func quiet(u):
 	if u.o.has_meta("hit_pose"):u.o.get_meta("hit_pose").quiet()
 
 func strike(p,r,d,cause="shock"):
+	if shut:return
 	if !made:muster()
 	for u in troops:
 		if u.side==0 or u.down>0. or u.p.distance_to(p)>r:continue
@@ -476,6 +482,7 @@ func sample_deck(i,t):
 	crew0.anim.seek(mark,true)
 
 func render(t):
+	if shut:return
 	var near=g.centre.distance_to(center)<50. and !g.front
 	# Prewarm hidden art in small slices. Simulation begins
 	# on explicit player activation, never because a camera drew one frame.

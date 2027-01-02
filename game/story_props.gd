@@ -99,7 +99,9 @@ func show(p,dir,red,light,tilt=0.,manned=false):
 	if absf(p.x)>w.span*.5:return null
 	var b=hull(red,p)
 	if !b:return null
-	if !b.live:_arrive(b,p)
+	if !b.live:
+		_arrive(b,p)
+		b.fresh=true
 	b.live=true
 	b.p=p
 	b.deep=tilt
@@ -121,13 +123,22 @@ func show(p,dir,red,light,tilt=0.,manned=false):
 		b.chase=to.length()>.12
 		if b.chase:dir=to.normalized().lerp(dir.normalized(),clampf(1.-to.length()/3.,0.,1.))
 	b.at=p
-	b.yaw=-dir.angle()
+	# Painted boats turn as softly as the real ones.
+	var yaw=-dir.angle()
+	if b.get("fresh",true) or frame<=.0:
+		if b.get("fresh",true):b.yaw=yaw
+		b.fresh=false
+		b.spin=0.
+	else:
+		var off=angle_difference(b.yaw,yaw)
+		b.spin=move_toward(b.get("spin",0.),signf(off)*minf(2.6,sqrt(6.*absf(off))),5.*frame)
+		b.yaw=yaw if b.spin*off>=0. and absf(b.spin*frame)>=absf(off) else b.yaw+b.spin*frame
 	b.node.visible=g.visible_at(p)
 	if !b.node.visible:return b
 	if manned and !b.has("crew"):_crew(b)
 	for one in b.get("crew",[]):one.visible=manned
 	var basis=w.frame(p)
-	basis=basis.rotated(basis.y,-dir.angle())
+	basis=basis.rotated(basis.y,b.yaw)
 	var wave=g.water.hull(p,basis,1.94,g.elapsed)
 	var turn=wave.basis
 	if tilt>0.:turn=turn.rotated(turn.x.normalized(),tilt)
@@ -400,6 +411,24 @@ static func family_shore(v0,k):
 	var lane=v0.sea_lane(v0.open_beach(v0.g.BASE,k%3))
 	var side=(lane[0]-lane[1]).orthogonal().normalized()*(float(k/3)-.8)*2.3
 	return [lane[0].lerp(lane[1],clampf(2.6/maxf(2.7,lane[0].distance_to(lane[1])),0.,1.))+side,lane[0],lane[1]]
+
+# Every family boat that has come in or is coming: [place, heading]. By the clock of
+# the rules, for the boats that have to keep clear of them.
+static func families(v0)->Array:
+	var list=[]
+	var on=v0.route.find("v7b")
+	if v0.state.phase<on:return list
+	for k in 7:
+		var t=1.
+		if v0.state.phase==on:
+			var m=null
+			for row in v0.state.marks:
+				if row.id=="boat%d"%(k+1):m=row
+			if m==null:continue
+			t=clampf((float(v0.state.clock)-m.at)/(ROWED*HZ),0.,1.)
+		var berth=family_shore(v0,k)
+		list.append([berth[2].lerp(berth[0],1.-pow(1.-t,1.7)),-(berth[1]-berth[2]).angle()])
+	return list
 
 func _families():
 	if v.index!=6:return

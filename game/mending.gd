@@ -28,7 +28,7 @@ func timber(side):
 		gear.scaffold_paint.shader=preload("res://scaffold.gdshader")
 	gear.start(name)
 	gear.builder.set_material(gear.scaffold_paint)
-	var band=Color("983220") if side else Color("19499f")
+	var band=gear.DYED[maxi(0,side)]
 	for side_x in [-1,1]:
 		var x=.174*side_x
 		for side_z in [-1,1]:

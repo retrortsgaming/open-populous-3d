@@ -6,14 +6,18 @@ extends RefCounted
 #
 # A row: {id,kind,p,angle,need,ticks,side,progress,state,at,rest,gift,count,
 #         effect,to,teach,line,done:[blue,red],face}
+# In a shared match the only stones are the landmarks (net/landmarks.gd), for up to
+# four tribes: side is a row then, done has one number for each of them.
 # state: "open" "rising" "sinking" "sunk" "spent"
 const A=preload("res://catalogue.gd")
+const Landmarks=preload("res://net/landmarks.gd")
 const KINDS={
 	"tide":{"title":"Tide Stone","r":.68,"need":4,"ticks":800,"hero":false},
 	"weather":{"title":"Weather Stone","r":.62,"need":2,"ticks":480,"hero":false,"rest":3600},
 	"needle":{"title":"The Needle","r":.5,"need":1,"ticks":320,"hero":true},
 	"song":{"title":"Song House","r":1.02,"need":1,"ticks":600,"hero":true},
-	"raven":{"title":"Raven Stone","r":.6,"need":1,"ticks":400,"hero":true,"rest":4800}
+	"raven":{"title":"Raven Stone","r":.6,"need":1,"ticks":400,"hero":true,"rest":4800},
+	"landmark":{"title":"Landmark","r":1.2,"need":6,"ticks":1200,"hero":false,"rest":Landmarks.REST*40}
 }
 const LIMIT=12
 # How far a face may turn from the opening view, and how much further round a
@@ -31,12 +35,35 @@ const STORM=208
 const GIFTS=[["firestorm",2],["tempest",3],["tsunami",1],["osprey",1],["earthquake",2],["caldera",1]]
 const SKIES=["storm","harvest","road"]
 const EFFECT_TEXT={
-	"storm":"Lightning hunts your enemies",
-	"harvest":"The groves grow back and the wounded mend",
-	"road":"A drowned road rises",
-	"drown":"The sea takes a road",
-	"embers":"Fire falls from the sky",
-	"ravens":"Three hunters wake"
+	"storm":"Lightning hits your people",
+	"harvest":"Their people get 40 health back",
+	"road":"A new land bridge rises from the sea",
+	"drown":"A land bridge sinks into the sea",
+	"embers":"Burning stones fall on your people",
+	"ravens":"3 hunting birds attack both sides"
+}
+# The same skies for whoever called them: what I get, and what it does.
+# Plain words and true numbers only. A child must understand them at once.
+const CALLED={
+	"storm":["Lightning on your enemies","12 bolts hurt and stun them"],
+	"harvest":["Heals your people","+40 health near here. More wood to cut"],
+	"road":["New land bridge across the sea","People can walk to the other side"],
+	"drown":["Sinks a land bridge","Nobody can walk across there"],
+	"embers":["Firestorm on your enemies","Burning stones hit them for 4 s"]
+}
+# What a spell does, short enough for the plate over a stone.
+const GOOD={
+	"firestorm":"Burning stones hit enemies for 4 s",
+	"tempest":"6 lightning strikes hit enemies",
+	"tsunami":"A big wave hits everyone on the shore",
+	"osprey":"A giant bird grabs and kills enemies",
+	"earthquake":"Hurts enemies and stuns them for 3.6 s",
+	"caldera":"A volcano burns enemies 3 times",
+	"upwell":"Makes land, so you can cross the sea",
+	"undertow":"Sinks land and every boat there",
+	"skyfire":"Lightning hurts and stuns enemies",
+	"recall":"Brings a group home in 1 second",
+	"slack":"Both armies fight. The winner wins the match"
 }
 var g
 var w
@@ -53,7 +80,59 @@ func _init(game):
 	w=g.world
 
 func title(s):
-	return KINDS[s.kind].title
+	return s.get("title",KINDS[s.kind].title)
+
+func size(s)->float:
+	return s.get("r",KINDS[s.kind].r)
+
+# What a stone gives, and what that is good for. The plate and the message
+# after it was captured say the same words. The first hint names the gift only.
+func gives(s)->String:
+	match s.kind:
+		"tide":
+			return gift_words(s.gift,s.count) if A.ACTIONS.has(s.gift) else "1 free spell"
+		"weather":return CALLED.get(s.effect,["Changes the weather"])[0]
+		"needle":return "Shows where enemy boats will land" if g.stage_index==2 else "Shows a hidden place on the map"
+		"song":return "New spell: "+A.ACTIONS[s.teach].title if A.ACTIONS.has(s.teach) else "A new spell"
+		"raven":return "3 birds attack everyone near here"
+		"landmark":return Landmarks.gives(s)
+	return ""
+
+static func gift_words(id,n)->String:return Landmarks.words(id,n)
+
+# The page of the panel on which a spell is found.
+func where(id)->String:
+	var page=A.slot(id,g.expedition).x
+	return "Magic" if page<0 else "Magic, "+A.labels(g.expedition)[page]
+
+# The same for a spell the enemies learned.
+func theirs(id,name0)->String:
+	if id=="slack" and g.worship.slack.early():return "They can cast %s from tide %d."%[name0,g.worship.slack.FROM]
+	return "They can now cast %s."%name0
+
+# Where a new spell is, or from when it works. Never "cast it" too early.
+func use(id)->String:
+	if id=="slack" and g.worship.slack.early():return "Cast it from tide %d"%g.worship.slack.FROM
+	return "Cast it: "+where(id)
+
+func good(s)->String:
+	match s.kind:
+		"tide":return GOOD.get(s.gift,"You can cast it without Light")
+		"weather":return CALLED.get(s.effect,["","It ends after a short time"])[1]
+		"needle":return "Send your people there before they come" if g.stage_index==2 else "Look for the mark on your map"
+		"song":return GOOD.get(s.teach,"Your Navigator can cast it")
+		"raven":return "Use it on enemies, then walk away"
+		"landmark":return s.good
+	return ""
+
+func ask(s)->String:
+	return "Send your Navigator" if KINDS[s.kind].hero else "Send %d people"%s.need
+
+func tip(s)->String:
+	var gift=gives(s)
+	if s.kind=="tide":gift="You get "+gift
+	elif s.kind=="song":gift="You get "+(A.ACTIONS[s.teach].title if A.ACTIONS.has(s.teach) else "a new spell")
+	return "%s   /   %s here for %d s. %s."%[title(s),ask(s),roundi(s.ticks*.025),gift]
 
 func by_id(id):
 	for s in stones:
@@ -78,7 +157,7 @@ func add(kind,p,extra={}):
 	if stones.size()>=LIMIT or !KINDS.has(kind):return null
 	var k=KINDS[kind]
 	var s={"id":serial,"kind":kind,"p":p,"angle":.0,"need":k.need,"ticks":k.ticks,"side":-1,"progress":.0,
-		"state":"open","at":0,"rest":0,"gift":"","count":0,"effect":"","to":p,"teach":"","line":"","done":[0,0],"face":.0,"turn":0}
+		"state":"open","at":0,"rest":0,"gift":"","count":0,"effect":"","to":p,"teach":"","line":"","done":g.tribes.row_of(0),"face":.0,"turn":0}
 	s.merge(extra,true)
 	# Every stone has a face. It looks towards the people it waits for.
 	if s.angle==.0:
@@ -91,7 +170,12 @@ func add(kind,p,extra={}):
 	s.face=PI*.5-s.angle
 	serial+=1
 	stones.append(s)
-	w.block(p,k.r)
+	w.block(p,size(s))
+	if kind=="landmark":
+		# Two rows of people find room, and nothing hides it from the south.
+		_clearing(p,s.r+1.6,.0)
+		_clearing(p+Vector2(.0,s.r+1.9)*metric(p),1.6,.0)
+		return s
 	# A stone of the campaign stands alone in its circle, nothing grows inside.
 	_clearing(p,k.r+(1.3 if g.stage_index<0 else 2.3))
 	# Nor may a crown hide its face from the opening view.
@@ -154,12 +238,12 @@ func find_site(anchor:Vector2,near:float,far:float,balance:float,radius=2.,berth
 
 # Nothing may grow through a stone or between the people who kneel there.
 # The match record already keeps the list of cleared plants.
-func _clearing(p,radius):
+func _clearing(p,radius,leave=.8 if g.stage_index<0 else .2):
 	for i in w.props.size():
 		var o=w.props[i]
 		if o.get("cleared",false) or o.p.distance_squared_to(p)>radius*radius:continue
 		if g.village and g.village.buckets.has(i):
-			if o.p.distance_squared_to(p)>pow(radius-(.8 if g.stage_index<0 else .2),2.):continue
+			if o.p.distance_squared_to(p)>pow(radius-leave,2.):continue
 			g.village.buckets[i].stock=0
 			g.village.buckets[i].grow=-1.
 		o.cleared=true
@@ -180,7 +264,8 @@ func setup():
 			extra.erase("kind")
 			add(row.kind,p,extra)
 		return
-	if g.stage_index>=0:return
+	# Nobody gets a stone nearer to home than the others on a shared map.
+	if g.stage_index>=0 or !w.match_map.is_empty():return
 	var pick=posmod(g.map_seed*7+3,GIFTS.size())
 	if !g.expedition:
 		var mid=(g.GATES[0]+g.GATES[1])*.5
@@ -210,6 +295,13 @@ func setup():
 		if crag!=null:break
 	if crag!=null:_plant("raven",crag)
 
+# A match for several tribes: the landmark of this map, as often as it takes for
+# everybody to have the same way to one.
+func landmarks():
+	for row in Landmarks.rows(w):
+		add("landmark",row.p,row)
+		preload("res://net/shared_flora.gd").keep(row.p,row.r+1.)
+
 # A stone of a free match, on ground made level for it.
 func _plant(kind,p,extra={}):
 	w.level_plot(p,maxf(.75,KINDS[kind].r+.1))
@@ -224,7 +316,7 @@ func near(p,margin=.6):
 	for s in stones:
 		if s.state=="sunk":continue
 		var gap=s.p.distance_to(p)
-		if gap<KINDS[s.kind].r+margin and gap<d:
+		if gap<size(s)+margin and gap<d:
 			d=gap
 			best=s
 	return best
@@ -233,7 +325,7 @@ func metric(p):
 	return Vector2(1./maxf(.44,cos(p.y/w.R)),1.)
 
 func radius_of(s):
-	return KINDS[s.kind].r+.66
+	return size(s)+.66
 
 # Kneelers take an even arc on the side they came from. The second and third
 # rows are for people who stand guard.
@@ -286,13 +378,17 @@ func can_kneel(u,s):
 
 # Whoever comes, from wherever, kneels before the face.
 func front(s,from):
+	# Several tribes come to a landmark: each kneels where it arrives, so nobody
+	# has a longer way round it.
+	if s.kind=="landmark":return ((from-s.p)/metric(s.p)).angle()
 	return PI*.5-s.angle if s.angle!=.0 else ((from-s.p)/metric(s.p)).angle()
 
 func refuse(s):
-	if s.state=="sunk" or s.state=="sinking":return "The stone has gone under."
-	if s.state=="rising":return "Wait for the stone to settle."
-	if s.state=="spent":return "This stone has nothing more to give."
-	if s.rest>0:return "The %s is resting. Ready in %ds."%[title(s),ceili(s.rest*.025)]
+	if s.state=="sunk" or s.state=="sinking":return "This stone is gone."
+	if s.state=="rising":return "Wait until the stone stands still."
+	if s.state=="spent":return "You already got everything from this one."
+	if s.rest>0 and s.kind=="landmark":return "The %s works again in %s."%[title(s),Landmarks.clock(s.rest)]
+	if s.rest>0:return "The %s works again in %d s."%[title(s),ceili(s.rest*.025)]
 	return ""
 
 func command(s,group):
@@ -300,7 +396,7 @@ func command(s,group):
 	if why!="":
 		g.reject(why)
 		return false
-	var people=group.filter(func(u):return !u.team and u.role!="echo" and !u.ship and !u.garrison and !u.reserved_watch and u.hp>.0 and !(g.mission and g.mission.is_guest(u)) and w.reachable(u.p,s.p))
+	var people=group.filter(func(u):return u.team==g.row and u.role!="echo" and !u.ship and !u.garrison and !u.reserved_watch and u.hp>.0 and !(g.mission and g.mission.is_guest(u)) and w.reachable(u.p,s.p))
 	if people.is_empty():
 		g.reject("No land route to the %s."%title(s))
 		return false
@@ -312,13 +408,14 @@ func command(s,group):
 		centre+=u.p
 		if members.has(u.id):drop(u)
 	centre/=people.size()
-	if at_stone(s.id).is_empty():s.face=front(s,centre)
+	if at_stone(s.id).is_empty() and s.kind!="landmark":s.face=front(s,centre)
+	var face=front(s,centre) if s.kind=="landmark" else s.face
 	var taken=[]
 	var places=s.need
 	for u in at_stone(s.id):
 		taken.append(u.vow_p)
-		if u.vow_on and !u.team:places-=1
-	var spots=seats(s,s.p+Vector2.from_angle(s.face)*3.,people.size(),taken)
+		if u.vow_on and g.tribes.is_ally(u.team,g.row):places-=1
+	var spots=seats(s,s.p+Vector2.from_angle(face)*3.*(metric(s.p) if s.kind=="landmark" else Vector2.ONE),people.size(),taken)
 	var sent=0
 	var kneel=0
 	for q in spots:
@@ -345,13 +442,15 @@ func command(s,group):
 	g.clickmark=s.p
 	g.marking=1.25
 	g.mixbus.pick("move")
-	var note="%d to kneel"%kneel
+	var there=at_stone(s.id).filter(func(u):return g.tribes.is_ally(u.team,g.row) and (u.kneel==s.id or u.vow_on)).size()
+	var note="%d will kneel"%kneel
+	if there<s.need and !KINDS[s.kind].hero:note+=", send %d more"%(s.need-there)
 	if sent>kneel:note+=", %d on guard"%(sent-kneel)
 	g.inform("%s   /   %s   /   Backspace to leave"%[title(s),note],2.8)
 	return true
 
 func assign(u,s,q,knees):
-	if u.team:
+	if !g.tribes.led(u.team):
 		if !g.order(u,q,true):return false
 	else:
 		g.waypoints.cancel(u)
@@ -389,7 +488,7 @@ func rouse(u):
 	g.combat.idle(u,.14)
 
 func _loyal(u):
-	if u.team:return u.get("raid_role","")=="kneel"
+	if !g.tribes.led(u.team):return u.get("raid_role","")=="kneel"
 	return u.chain.get("stone",0)==u.vow
 
 func _settled(u):
@@ -403,7 +502,7 @@ func _people():
 			continue
 		var s=by_id(u.vow)
 		if !_loyal(u) or s==null or s.state in ["sinking","sunk","spent"]:
-			if s!=null and s.state in ["sinking","spent"] and !u.team and u.chain.has("stone"):g.waypoints.cancel(u)
+			if s!=null and s.state in ["sinking","spent"] and g.tribes.led(u.team) and u.chain.has("stone"):g.waypoints.cancel(u)
 			drop(u)
 			continue
 		if !_settled(u):
@@ -420,18 +519,24 @@ func _people():
 	if g.tick_count%20:return
 	for s in stones:
 		if s.state!="open":continue
-		for side in 2:
+		for side in g.tribes.n:
+			# Allies share one ring.
+			if range(side).any(func(r):return g.tribes.is_ally(r,side)):continue
 			var ring=0
 			var spare=null
-			for u in at_stone(s.id,side):
+			for u in at_stone(s.id).filter(func(k):return g.tribes.is_ally(k.team,side)):
 				if u.vow_on:ring+=1
 				elif can_kneel(u,s) and _settled(u) and !u.foe:spare=u
 			if spare and ring<s.need:
 				var taken=[]
 				for u in at_stone(s.id):
 					if u!=spare:taken.append(u.vow_p)
-				var q=seats(s,s.p+Vector2.from_angle(s.face)*3.,1,taken)
-				if !q.is_empty():assign(spare,s,q[0],true)
+				var q=seats(s,spare.p if s.kind=="landmark" else s.p+Vector2.from_angle(s.face)*3.,1,taken)
+				if !q.is_empty():
+					var was=g.row
+					if g.tribes.led(spare.team):g.tribes.act(spare.team)
+					assign(spare,s,q[0],true)
+					g.tribes.act(was)
 
 func hold(u,dt):
 	# Neighbours may brush past, never push someone off their knees.
@@ -465,16 +570,19 @@ func step(dt):
 			"spent":continue
 		if s.rest>0:
 			s.rest-=1
-			if s.rest==0:g.inform("The %s is awake again."%title(s),2.6)
+			if s.rest==0:
+				if s.kind=="landmark":Landmarks.awake(g,self,s)
+				else:g.inform("The %s works again."%title(s),2.6)
 			continue
-		var n=[0,0]
+		var n=g.tribes.row_of(0)
 		if !members.is_empty():
 			for uid in members:
 				if members[uid]!=s.id:continue
 				var u=g.by_id(uid)
 				if u and u.kneel==s.id:n[u.team]+=1
 		s.heads=n
-		_fill(s,n)
+		if s.kind=="landmark":Landmarks.fill(g,self,s,n)
+		else:_fill(s,n)
 	if !jobs.is_empty():_weather()
 
 func _fill(s,n):
@@ -497,10 +605,10 @@ func _fill(s,n):
 
 func _begin(s,side):
 	g.mixbus.spot("tide",s.p,.34,3.,s.id+7100)
-	if side and g.distance_gain(s.p)>.2:g.inform("They are kneeling at the %s."%title(s),2.6)
+	if side and g.distance_gain(s.p)>.2:g.inform("Enemies are taking the %s. Drive them away!"%title(s),2.6)
 	elif side and g.tick_count>announced:
 		announced=g.tick_count+2400
-		g.inform("The rivals have begun to wake a %s."%title(s),3.)
+		g.inform("Enemies are taking a %s. Drive them away!"%title(s),3.)
 
 func _finish(s,side):
 	s.done[side]+=1
@@ -523,30 +631,31 @@ func _finish(s,side):
 				s.state="sinking"
 				return
 			g.worship.stores.give(side,gift,s.count)
+			if side and !g.shared:gift=g.worship.stores.RIVAL.get(gift,gift)
 			var name0=A.ACTIONS[gift].title if A.ACTIONS.has(gift) else gift
-			if !side:g.inform("The Tide Stone answers   /   %s, %d free cast%s"%[name0,s.count,"" if s.count==1 else "s"],5.)
-			else:g.inform("The rivals took %s from the Tide Stone."%name0,4.)
+			if !side:g.inform("Tide Stone captured   /   %s. %s. %s."%[gives(s),good(s),use(gift)],6.)
+			else:g.inform("Enemies captured the Tide Stone. They can now cast %s."%name0,4.)
 			s.state="sinking"
 		"weather":
 			s.rest=KINDS.weather.rest
 			_answer(s,side)
 		"needle":
 			s.state="spent"
-			g.inform(s.line if s.line!="" else "The Needle hums. Something hidden shows on your map.",6.)
+			g.inform("Needle captured   /   %s. %s."%[gives(s),good(s)],6.)
 			g.clickmark=s.to
 			g.marking=1.25
 		"raven":
 			s.rest=KINDS.raven.rest
 			jobs.append({"kind":"ravens","p":s.p,"to":s.p,"side":side,"age":-120,"n":0})
-			g.inform("The Raven Stone wakes. Its hunters know no friends. Get your people away!" if !side else "The rivals woke the Raven Stone. Three hunters are coming.",5.)
+			g.inform("Raven Stone captured   /   3 hunting birds attack both sides. Get your people away!" if !side else "Enemies captured the Raven Stone. 3 hunting birds attack both sides.",5.)
 		"song":
 			if s.teach!="" and !knows(s.teach,side):learned[side].append(s.teach)
 			if g.stage_index>=0 or (learned[0].size() and learned[1].size()):s.state="spent"
-			var name0=A.ACTIONS[s.teach].title if A.ACTIONS.has(s.teach) else "a forgotten song"
+			var name0=A.ACTIONS[s.teach].title if A.ACTIONS.has(s.teach) else "a new spell"
 			if !side:
-				g.inform("Your Navigator has learned %s. It will not be forgotten."%name0,6.)
+				g.inform("Song House captured   /   %s. %s. %s."%[gives(s),good(s),use(s.teach)],6.)
 				if s.teach=="slack":g.mixbus.tutor("slacksong")
-			else:g.inform("The rival Navigator has learned %s."%name0,5.)
+			else:g.inform("Enemies captured the Song House. "+theirs(s.teach,name0),5.)
 
 func _return(s):
 	if !w.edits.is_empty() or !free_plot(s.p,1.4) or w.altitude(s.p)<.3:return
@@ -559,13 +668,13 @@ func _return(s):
 	w.block(s.p,KINDS.tide.r)
 	g.shake.hit("quake",s.p,.7)
 	g.mixbus.spot("rise",s.p,.6,.6,s.id+7300)
-	g.inform("A Tide Stone has risen again. It holds %s."%A.ACTIONS[s.gift].title,4.5)
+	g.inform("A new Tide Stone is here   /   Capture it for %s."%gives(s),4.5)
 
 # ---------------------------------------------------------------- the answer
 
 func _answer(s,side):
-	var text=EFFECT_TEXT.get(s.effect,"The sky turns")
-	g.inform(("The Weather Stone answers   /   " if !side else "The rivals woke the Weather Stone   /   ")+text,4.5)
+	var text=EFFECT_TEXT.get(s.effect,"The weather changes")
+	g.inform("Weather Stone captured   /   %s. %s."%[gives(s),good(s)] if !side else "Enemies captured the Weather Stone   /   "+text+".",5.)
 	jobs.append({"kind":s.effect,"p":s.get("aim",s.p),"to":s.to,"side":side,"age":0,"n":0})
 	if s.effect=="storm":
 		g.climate.flash=.6

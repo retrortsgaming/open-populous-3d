@@ -67,7 +67,8 @@ func step():
 				if u.auto_chase and foes(hull(id).p,5.)==0:g.combat.unpin(u)
 	if settled() and s().clock-aux("settled")>2*HZ and s().aux.free<cut():
 		var p=hull("hull_own").p
-		if !near(p,4.5).is_empty() and foes(p,3.2)==0:
+		# Alone he cuts at half the speed.
+		if foes(p,3.2)==0 and (!near(p,4.5).is_empty() or s().clock%2==0):
 			s().aux.free+=1
 			if s().aux.free%(3*HZ)==0:g.mixbus.spot("chop",p,.5,.3,867)
 
@@ -198,7 +199,9 @@ func share(id):
 	var m=hull(id)
 	return "safe" if m.done==1 else ("gone" if m.done==2 else "%d%%"%roundi(100.*aux(id)/FULL))
 func progress():
-	if settled():return "Cutting the mast free   %d%%"%roundi(100.*aux("free")/cut()) if aux("free")<cut() else "Drive them off"
+	if settled():
+		if aux("free")>=cut():return "Drive them off"
+		return ("Cutting the mast free   %d%%" if !near(hull("hull_own").p,4.5).is_empty() else "He cuts alone, slowly   %d%%")%roundi(100.*aux("free")/cut())
 	return "Boat %s   Men %s"%[share("hull_own"),share("hull_men")]
 func ratio():
 	var n=0.
@@ -206,8 +209,13 @@ func ratio():
 	return clampf(n+.4*aux("free")/cut(),0.,1.)
 func hint():
 	if settled():
-		if aux("free")<cut():return "Stay with the pilot while he cuts the mast out of her."
+		if aux("free")<cut() and foes(hull("hull_own").p,3.2)>0:return "Clear the wreckers off the boat. He can't cut while they are there."
+		if aux("free")<cut():return "Stay beside the boat while he cuts the mast out of her. Alone he is slow."
 		return "Drive off the last of the wreckers."
 	return "Undertow on a burning hull puts it out at once. Four people beside the other can smother it."
-func banner():return "Fire" if !settled() else ("Under attack" if !s().foes.is_empty() and foes(site(),14.)>0 else "")
+func banner():
+	if settled() and aux("free")<cut():
+		if foes(hull("hull_own").p,3.2)>0:return "Clear the wreckers off the boat. He can't cut while they are there."
+		if near(hull("hull_own").p,4.5).is_empty():return "The pilot is alone at the boat. Send people to stand beside him."
+	return "Fire" if !settled() else ("Under attack" if !s().foes.is_empty() and foes(site(),14.)>0 else "")
 func working():return settled() and aux("free")<cut() and !near(hull("hull_own").p,4.5).is_empty()

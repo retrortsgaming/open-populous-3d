@@ -1,4 +1,5 @@
 shader_type spatial;
+#include "res://land_air.gdshaderinc"
 global uniform float tide_radius;
 uniform sampler2D map:source_color,filter_linear_mipmap_anisotropic;
 uniform vec4 climate;
@@ -20,6 +21,9 @@ uniform bool red=false;
 uniform int yard=0;
 uniform vec3 banner=vec3(0.);
 uniform int detail=0;
+// Shared maps: boulders high on a peak are of the same stone as its cliffs, or they
+// stand there like dark holes in the haze. rgb: that stone, w: how much. 0 none.
+uniform vec4 peak_stone=vec4(0.);
 uniform sampler2D mineral : repeat_enable,filter_linear_mipmap_anisotropic;
 varying float top;
 varying float thaw;
@@ -82,7 +86,7 @@ void fragment(){
 		// Whatever is painted green-blue on the picture takes the colour of its
 		// side: the dyed stripes, the bands on the posts, the stem of the boat.
 		// Weave, folds and wood grain live in the brightness of that paint.
-		vec3 team=yard==1?vec3(.012,.062,.36):vec3(.47,.024,.012);
+		vec3 team=banner.g>.001?banner*.52:(yard==1?vec3(.012,.062,.36):vec3(.47,.024,.012));
 		float cloth=smoothstep(.8,1.5,albedo.g/max(albedo.r,.001))*smoothstep(.012,.03,albedo.g);
 		float dyed=.16+4.1*albedo.g;
 		c=mix(c,mix(team*dyed,vec3(.16)*dyed,.035),cloth);
@@ -136,7 +140,7 @@ void fragment(){
 				float l=length(point);
 				float s=sin(l*55.-atan(point.y,point.x)*2.1);
 				float pigment=smoothstep(.13,.21,s+.35*(b-.5))*(1.-smoothstep(.128,.148,l));
-				c=mix(c,hull&&red?vec3(.52,.039,.011):vec3(.024,.068,.37),pigment*.94);
+				c=mix(c,banner.g>.001?banner*.55:(hull&&red?vec3(.52,.039,.011):vec3(.024,.068,.37)),pigment*.94);
 			}
 		}
 		if(detail==2){
@@ -150,7 +154,7 @@ void fragment(){
 			float bands=sin(angle*16.+.4)*.5+.5;
 			float wicker=(1.-smoothstep(.045,.15,abs(sin((angle+local.y*2.7)*16.))))+(1.-smoothstep(.045,.15,abs(sin((angle-local.y*2.7)*16.))));
 			panel*=1.-min(1.,wicker)*.72;
-			vec3 pigment=red?vec3(.46,.036,.012):vec3(.011,.044,.289);
+			vec3 pigment=banner.g>.001?banner*.5:(red?vec3(.46,.036,.012):vec3(.011,.044,.289));
 			float daylight=1.-climate.x;
 			c=mix(c,pigment*(.5+fleck),panel*daylight*.85);
 			c=mix(c,vec3(.22,.066,.007)*(.49+b),panel*climate.x);
@@ -209,7 +213,10 @@ void fragment(){
 			vec3 granite=mix(vec3(.054,.05,.058),vec3(.216,.15,.091),rust);
 			granite=mix(granite,vec3(.077,.097,.038),smoothstep(.46,.93,top)*smoothstep(.49,.81,plates.a)*.68);
 			granite*=mix(.45,1.31,plates.g)*mix(.42,1.09,plates.b)*(.93+.19*b);
-			c=mix(albedo*COLOR.rgb,granite,.84)*sight_tint;
+			c=mix(albedo*COLOR.rgb,granite,.84);
+			float aloft=peak_stone.a*smoothstep(1.1,2.1,length(v)-tide_radius);
+			if(aloft>0.)c=mix(c,peak_stone.rgb*mix(.60,1.36,plates.g)*mix(.76,1.16,plates.b)*mix(.88,1.10,plates.a),aloft);
+			c*=sight_tint;
 			crystal=plates.b*plates.r;
 			sculpt=.062*(plates.g-.48)+.006*(plates.a-.5);
 		}
@@ -315,4 +322,5 @@ void fragment(){
 		EMISSION+=ALBEDO*star*climate.x*smoothstep(72.,96.,length(VERTEX));
 	}
 	SPECULAR=.225+.168*crystal+.139*transmission+.089*climate.w-.091*fibres;
+	EMISSION+=land_air(VERTEX,VIEW,VIEW_MATRIX);
 }

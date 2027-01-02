@@ -3,7 +3,8 @@ extends "res://spells/b_look.gd"
 # the line. Rain hangs under it, six strokes fall from inside it.
 const RAIN=preload("res://spells/b_rain.gdshader")
 const SHAFT=preload("res://spells/b_shaft.gdshader")
-const TOP=6.2
+const TOP=7.5     # metres from the ground to the cloud
+const SLOPE=3.    # a hill on its way may be so much higher before the whole cloud hangs higher
 static var tube
 var cloud
 var rain
@@ -12,6 +13,15 @@ var soil
 var lamp0
 var hits=[]
 var flash_at=Vector3.ZERO
+var base=.0       # the height the cloud is measured from, the same for its whole way
+
+# No hill on its way cuts into the cloud: then all of it, rain and strokes too, starts higher.
+func footing()->float:
+	var low=maxf(.0,w.altitude(z.start))
+	var side=z.dir.orthogonal()
+	for i in 9:
+		for j in [-4.,-2.,0.,2.,4.]:low=maxf(low,w.altitude(z.start+z.dir*(z.life*1.58*i/8.)+side*j)-SLOPE)
+	return low
 
 func tail():return 22.
 
@@ -19,7 +29,7 @@ func build():
 	total=36.
 	if !tube:tube=s.sheet(40,6,2)
 	var start0:Vector2=z.start
-	var base=maxf(.0,w.altitude(start0))
+	base=footing()
 	var parts=[]
 	var ink=[Color(.055,.062,.085),Color(.10,.112,.145),Color(.19,.21,.25)]
 	# The smoke shader takes the blue out of moonlight. A storm keeps its own.
@@ -62,7 +72,6 @@ func build():
 	own(s.holder(shafts,start0,26.))
 	for o in [rain,shafts]:
 		o.material_override.set_shader_parameter("field",w.tex)
-		o.material_override.set_shader_parameter("top",TOP-(1.1 if o==rain else .2))
 		o.material_override.set_shader_parameter("reach",5.6)
 	soil=own(s.ground(start0+z.dir*(z.life*.79),0,9.8))
 	lamp0=own(s.lamp(start0,2.,Color("b9ccff"),11.),false)
@@ -70,7 +79,7 @@ func build():
 func pulse(_n,p,h):
 	var t=g.elapsed-t0
 	var c=z.p+Vector2.from_angle(_n*2.4+1.)*(.6+.5*(_n%3))
-	var a=w.up(c)*(w.R+maxf(.0,w.altitude(z.p))+TOP+.9)
+	var a=w.up(c)*(w.R+base+TOP+.9)
 	var b=w.spot(p,h)
 	var o=own(s.bolt(p,a,b,[.17,.12,.21,.14,.18,.25][_n%6],[5,8,3,7,4,9][_n%6]),false)
 	hits.append([o,t,p])
@@ -109,13 +118,15 @@ func play(t):
 	m.set_shader_parameter("lamp_a",Vector4(flash_at.x,flash_at.y,flash_at.z,3.6))
 	m.set_shader_parameter("ink_a",Vector3(1.5,1.7,2.3)*flash*1.5)
 	var up=w.up(here)
-	var glow=up*(w.R+maxf(.0,w.altitude(here))+TOP+2.2)+w.frame(here).x*2.6*sin(t*1.7)
+	var glow=up*(w.R+base+TOP+2.2)+w.frame(here).x*2.6*sin(t*1.7)
 	m.set_shader_parameter("lamp_b",Vector4(glow.x,glow.y,glow.z,2.6))
 	var deep=pow(maxf(.0,sin(t*5.3)*sin(t*8.1+1.)),4.)
 	m.set_shader_parameter("ink_b",Vector3(.8,.95,1.5)*deep*2.6*power)
 	for o in [rain,shafts]:
 		o.visible=power>.004
 		o.material_override.set_shader_parameter("anchor",here)
+		# The shaders measure from the ground below the cloud, which goes up and down.
+		o.material_override.set_shader_parameter("top",base-maxf(.0,w.altitude(here))+TOP-(1.1 if o==rain else .2))
 		o.material_override.set_shader_parameter("gain",power*smoothstep(.25,1.1,t))
 		o.material_override.set_shader_parameter("flash",flash*.35)
 	soil.material_override.set_shader_parameter("mood",power)

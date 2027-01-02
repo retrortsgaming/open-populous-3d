@@ -22,7 +22,8 @@ func _init(game):
 	for i in count():
 		var row=CHAPTERS[i]
 		var names=PackedStringArray()
-		for id in row[4]:
+		# The Mage comes with the mission that brings the Priests.
+		for id in row[4]+(["mage"] if "mender" in row[4] else []):
 			gates[id]=i
 			unlocked_ids.append(id)
 			names.append(A.ACTIONS[id].title)
@@ -55,7 +56,7 @@ func why(id):
 	return "" if first<=g.stage_index else "Opens in mission %d"%(first+1)
 
 func launch(index):
-	if g.booting or g.exit_requested or g.state not in ["menu","pause","lost","won"]:return false
+	if g.shared or g.booting or g.exit_requested or g.state not in ["menu","pause","lost","won"]:return false
 	if !unlocked(index):
 		g.reject("Complete the preceding mission first.")
 		return false

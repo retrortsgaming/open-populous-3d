@@ -48,6 +48,7 @@ func note(id,how,p):
 # Rock, trees and houses in front of a place do not count: a place is only
 # unseen when it is outside the picture or behind the curve of the world.
 func seen(p:Vector2,pad:=1.2,tall:=BODY)->bool:
+	if g.shared:return near_people(p,pad)
 	var cam=g.cam
 	if !cam:return false
 	var up:Vector3=w.up(p)
@@ -61,6 +62,16 @@ func seen(p:Vector2,pad:=1.2,tall:=BODY)->bool:
 	var t:float=tan(deg_to_rad(cam.fov)*.5)
 	var half:float=-local.z*t
 	return absf(local.x)<half*size0.x/maxf(1.,size0.y)+pad and absf(local.y)<half+pad
+
+# Every player of a shared match looks at something else, and what they look at
+# must not change the world. There a place counts as seen when somebody of any
+# tribe stands within sight of it.
+const SIGHT=15.
+func near_people(p:Vector2,pad:float)->bool:
+	var far:float=(SIGHT+pad)*(SIGHT+pad)
+	for u in g.units:
+		if u.hp>.0 and p.distance_squared_to(u.p)<far:return true
+	return false
 
 func inside(p):return absf(p.x)<w.span*.5-1.5 and absf(p.y)<w.latitude_cap-1.
 
@@ -289,7 +300,7 @@ func moored(but=0)->Array:
 	var list=[]
 	for c in f.items:
 		if c.air or c.id==but or c.hp<=0. or c.get("action","")=="home" and c.phase=="moving":continue
-		if c.dst==null:list.append([c.p,f.dock_angle(c)])
+		if c.dst==null:list.append([c.aside.home if c.has("aside") else c.p,f.dock_angle(c)])
 		elif c.loading!=null:list.append([c.dst,PI*.5-(c.loading-c.dst).angle()])
 		else:list.append([c.dst,c.heading])
 	return list
@@ -297,7 +308,11 @@ func moored(but=0)->Array:
 # The story's own people come in by boat too, and their place is not taken.
 func guests_at_sea()->Array:
 	var m=g.mission
-	if !m or !m.get("sails"):return []
+	if !m or !m.get("sails") and m.get("index") not in [6,7]:return []
+	# The families of mission 7 lie where the rules put them, seen or not.
+	if m.get("index")==6:return m.Sails.families(m)
+	# So do the fishing boats, the red skiffs and the burning rafts of mission 8.
+	if m.get("index")==7:return preload("res://m08_props.gd").hulls(m)
 	var list=m.valley.stops(m.sails) if m.get("valley") else []
 	for b in m.sails.pool:
 		if b.live and !b.red and b.deep<.1:list.append([b.at,b.yaw])
@@ -329,7 +344,7 @@ func room_for(hulls,p,h)->bool:
 	return clear_of(hulls,p,h)
 
 # The way over the water round every boat that lies there.
-func passage(a:Vector2,b:Vector2,hulls)->PackedVector2Array:
+func passage(a:Vector2,b:Vector2,hulls,room=1.5)->PackedVector2Array:
 	var f=fleet()
 	var grid=f.deep.wet
 	var ends=[Vector2i((a*2).round()),Vector2i((b*2).round())]
@@ -338,13 +353,17 @@ func passage(a:Vector2,b:Vector2,hulls)->PackedVector2Array:
 		var axis=Vector2.from_angle(-o[1])*KEEL
 		var mid=Vector2i((o[0]*2).round())
 		var flat=Vector2(cos(o[0].y/w.R),1.)
+		# Far north a metre is more of the grid's columns.
+		var wide=ceili(9./maxf(flat.x,.3))
 		for y in range(-9,10):
-			for x in range(-9,10):
+			for x in range(-wide,wide+1):
 				var k=mid+Vector2i(x,y)
 				if k in ends or !f.deep.DOMAIN.has_point(k) or grid.is_point_solid(k):continue
 				var p=Vector2(k)*.5
+				# She has to get away from where she lies, and into where she is going.
+				if p.distance_squared_to(a)<1.3 or p.distance_squared_to(b)<1.3:continue
 				var q=(p-o[0])*flat
-				if Geometry2D.get_closest_point_to_segment(q,-axis,axis).distance_squared_to(q)>2.25:continue
+				if Geometry2D.get_closest_point_to_segment(q,-axis,axis).distance_squared_to(q)>room*room:continue
 				shut.append(k)
 				grid.set_point_solid(k,true)
 	var way=f.deep.route(a,b)
@@ -557,6 +576,7 @@ func off(plan)->float:
 func _steer(c,sea,land,route=null):
 	if route==null:route=passage(c.p,sea,moored(c.id)+guests_at_sea())
 	if route.is_empty() and c.p.distance_to(sea)>.6:return false
+	c.erase("aside")
 	c.phase="moving"
 	c.target=land if land!=null else sea
 	c.dst=sea
@@ -754,7 +774,7 @@ func leave(u,how="door",to=null,boat=null):
 	var site=null
 	if how=="door":
 		var near=houses(team,to if to!=null else at,16.)
-		if near.is_empty():near=houses(1-team,at,12.)
+		if near.is_empty() and team<2:near=houses(1-team,at,12.)
 		if near.is_empty():how="away"
 		else:
 			site=near[0]
@@ -830,52 +850,241 @@ func _free(i):
 
 # --- painted boats -------------------------------------------------------------------------
 
+# Boats that leave keep clear of each other and of every other hull. Which way
+# one goes and when she starts is found out beforehand: the whole way is sailed
+# in thought against all the others. One course is laid per picture, and who has
+# none yet lies still. Pictures only, no rule ever reads this.
+const WIDE=1.7          # between two hulls (abreast) where a course is laid
+const TIGHT=1.25        # rather than this close she waits
+const GLANCE=.4         # seconds between two looks along the way
+const AHEAD=36.         # and how far ahead she looks
+const STARTS=[0.,2.,4.5,7.5,11.]
+
 # b: a row of story_props.gd whose story is over. She turns and goes.
 func sail_on(b):
-	var p=b.p
+	drifters.append({"b":b,"way":[b.p],"len":0.,"d":0.,"speed":0.,"yaw":b.yaw,"wait":0.,"late":0.,"held":0.,"plan":true})
+	note(-1,"sails",b.p)
+
+# One moment of a boat under way: o has way, len, d, speed, yaw, late.
+func _glide(o,dt):
+	if o.late>0.:
+		o.late-=dt
+		return
+	var p=on(o.way,o.d)
+	var next=on(o.way,minf(o.len,o.d+.8))
+	var turn=0.
+	if next.distance_to(p)>.02:
+		turn=angle_difference(o.yaw,-p.angle_to_point(next))
+		o.yaw=rotate_toward(o.yaw,-p.angle_to_point(next),dt*.9)
+	o.speed=move_toward(o.speed,2.5*clampf(1.4-absf(turn),0.,1.) if o.d<o.len-.1 else 0.,dt*1.2)
+	o.d=minf(o.len,o.d+o.speed*dt)
+
+# Where a boat will be, look by look: [[place, heading], ...].
+func _foresee(way,late,yaw,speed=0.,d=0.)->Array:
+	var o={"way":way,"len":long(way),"d":d,"speed":speed,"yaw":yaw,"late":late}
+	var list=[[on(way,d),yaw]]
+	for n in ceili(AHEAD/GLANCE):
+		# In small steps: she turns while she gathers way.
+		for i in 2:_glide(o,GLANCE*.5)
+		list.append([on(way,o.d),o.yaw])
+		if o.d>=o.len-.1:break
+	return list
+
+# The boats of the story and of the fleet: {id, p, h, v}. v is how they move.
+var wakes={}
+func _hulls_about(dt)->Array:
+	var list=[]
+	var m=g.mission
+	if m and m.get("sails"):
+		for b in m.sails.pool:
+			if !b.live or b.deep>.12:continue
+			var row={"id":b.node.get_instance_id(),"p":b.at,"h":b.yaw}
+			if b.left>0. and b.way.size()>1:row.way=[b.way,b.left,minf(b.quick,5.5)]
+			list.append(row)
+	if fleet():
+		for c in fleet().items:
+			if !c.air and c.hp>.0 and fleet().afloat(c):list.append({"id":-c.id,"p":c.p,"h":c.heading})
+	var now={}
+	for row in list:
+		var was=wakes.get(row.id)
+		row.v=(row.p-was)/dt if was!=null and dt>0. and was.distance_to(row.p)<1. else Vector2.ZERO
+		now[row.id]=row.p
+	wakes=now
+	return list
+
+func _later(row,t):
+	if row.has("way"):
+		var full=long(row.way[0])
+		var d=full-maxf(0.,row.way[1]-row.way[2]*t)
+		var to=on(row.way[0],minf(full,d+.6))
+		var p=on(row.way[0],d)
+		return [p,-p.angle_to_point(to) if to.distance_to(p)>.05 else row.h]
+	return [row.p+row.v*minf(t,9.),row.h]
+
+# Out of sight, by several ways: nearest first.
+func _ways_out(sea:Vector2,still:Array)->Array:
+	var f=fleet()
+	var list=[]
+	for r in [12.,16.,21.,27.,34.,42.,52.,66.]:
+		var here=[]
+		for i in 20:
+			var q=sea+Vector2.from_angle(TAU*(i+.5*fposmod(r,2.))/20.)*r
+			if absf(q.x)>w.span*.5-2. or absf(q.y)>w.latitude_cap-1.5 or seen(q,OFF,MAST) or !f.deep.connected(sea,q):continue
+			here.append(q)
+		# A few of them, spread over all sides.
+		var every=maxi(1,ceili(here.size()/6.))
+		for i in range(0,here.size(),every):
+			var way=passage(sea,here[i],still,WIDE+.2)
+			if way.is_empty():continue
+			var d=long([sea]+Array(way))
+			if d<r*2.4+6.:list.append([d,[sea]+Array(way)])
+		if list.size()>=5:break
+	list.sort_custom(func(a,b):return a[0]<b[0])
+	return list.slice(0,8)
+
+func _lay(o,about):
+	o.plan=false
+	o.held=0.
+	o.wait=0.
+	var p=on(o.way,o.d)
 	var f=fleet()
 	var start=f.deep.nearby(p,3.) if f else null
-	var way=offing(start,12.) if start!=null else null
-	var route=[p]
-	if way!=null:
-		route.append(start)
-		route.append_array(Array(f.deep.route(start,way[0])))
-	drifters.append({"b":b,"way":route,"len":long(route),"d":0.,"speed":0.,"yaw":b.yaw,"wait":0.})
-	note(-1,"sails",p)
+	o.way=[p]
+	o.len=0.
+	o.d=0.
+	o.speed=0.
+	o.late=0.
+	if start==null:return
+	# Everybody else, look by look.
+	var others=[]
+	var still=[]
+	for row in about:
+		if row.p.distance_to(p)>50.:continue
+		if row.v.length()<.05 and !row.has("way"):still.append([row.p,row.h])
+		others.append(range(ceili(AHEAD/GLANCE)+1).map(func(n):return _later(row,n*GLANCE)))
+	for e in drifters:
+		if e==o or !is_instance_valid(e.b.node):continue
+		others.append(_foresee(e.way,e.late,e.yaw,e.speed,e.d))
+		if e.plan:still.append([on(e.way,e.d),e.yaw])
+	var best=null
+	var most=-1.
+	for late in STARTS:
+		for way in _choices(o,start,still):
+			var mine=_foresee(way,late,o.yaw)
+			var room=_least(mine,others)
+			if room>most+.01:
+				most=room
+				best=[way,late]
+			if room>=WIDE:break
+		if most>=WIDE:break
+	o.erase("ways")
+	if best==null:return
+	o.way=best[0]
+	o.late=best[1]
+	o.len=long(o.way)
+
+func _choices(o,start,still):
+	if !o.has("ways"):o.ways=_ways_out(start,still).map(func(row):return [o.way[0]]+row[1])
+	return o.ways
+
+# The least room between her and all the others while she is on her way. Whoever
+# is closer than that from the beginning only must not come closer still.
+func _least(mine,others)->float:
+	var least=9.
+	for line in others:
+		var first=abreast(mine[0][0],mine[0][1],line[0][0],line[0][1])
+		for n in range(1,mine.size()):
+			var q=line[mini(n,line.size()-1)]
+			if absf(q[0].y-mine[n][0].y)>6.:continue
+			var d=abreast(mine[n][0],mine[n][1],q[0],q[1])
+			if d<first-.02 or d>=WIDE:least=minf(least,d)
+			first=maxf(minf(first,WIDE),d) if d<WIDE else WIDE
+	return least
+
+# Would she come too close to somebody there?
+func _crowded(o,p,yaw,at,h,about)->bool:
+	for row in about:
+		var d=abreast(p,yaw,row.p,row.h)
+		if d<TIGHT and d<abreast(at,h,row.p,row.h)-.0005:return true
+	for e in drifters:
+		if e==o:continue
+		var q=on(e.way,e.d)
+		var d=abreast(p,yaw,q,e.yaw)
+		if d<TIGHT and d<abreast(at,h,q,e.yaw)-.0005:return true
+	return false
+
+# A boat of the story or the fleet comes right at her while she waits. They know
+# nothing of her, so she gives way: to the side, as if somebody pushed her off.
+const SHOVE=1.2
+func _give_way(o,dt,about)->bool:
+	var at=on(o.way,o.d)
+	var close=about.filter(func(row):return row.v.length()>.05 and absf(row.p.y-at.y)<6. and abreast(at,o.yaw,row.p,row.h)<TIGHT)
+	if close.is_empty():
+		o.erase("shove")
+		return false
+	var room=func(p):
+		var least=INF
+		for row in about:
+			if absf(row.p.y-p.y)<6.:least=minf(least,abreast(p,o.yaw,row.p,row.h)+.05*metres(p,row.p))
+		for e in drifters:
+			if e!=o:least=minf(least,abreast(p,o.yaw,on(e.way,e.d),e.yaw)+.05*metres(p,on(e.way,e.d)))
+		return least
+	var f=fleet()
+	var best=null
+	var most=room.call(at)
+	for i in 16:
+		var dir=Vector2.from_angle(TAU*i/16.)/Vector2(maxf(.3,cos(at.y/w.R)),1.)
+		if f and !f.deep.open(at+dir*.5):continue
+		var space=room.call(at+dir*.3)
+		if space>most+.001:
+			most=space
+			best=dir
+	if best==null:return false
+	o.shove=move_toward(o.get("shove",0.),SHOVE,dt*2.)
+	o.way=[at+best*o.shove*dt]
+	o.len=0.
+	o.d=0.
+	o.speed=0.
+	o.late=0.
+	o.plan=false
+	# As soon as the other one is past she looks for a new way out.
+	o.wait=2.5
+	return true
 
 func _drift(dt):
 	for i in range(drifters.size()-1,-1,-1):
 		var o=drifters[i]
-		var b=o.b
-		if !is_instance_valid(b.node):
-			drifters.remove_at(i)
-			continue
+		if is_instance_valid(o.b.node):
+			if seen(on(o.way,o.d),OFF,MAST):continue
+			o.b.node.queue_free()
+		drifters.remove_at(i)
+	if drifters.is_empty():
+		wakes.clear()
+		return
+	var about=_hulls_about(dt)
+	for o in drifters:
+		if !o.plan:continue
+		_lay(o,about)
+		break
+	for o in drifters:
+		var was=[o.d,o.yaw,o.speed,o.late]
+		var at=on(o.way,o.d)
+		var pushed=_give_way(o,dt,about)
+		if !o.plan and !pushed:_glide(o,dt)
+		if !pushed and (o.d!=was[0] or o.yaw!=was[1]) and _crowded(o,on(o.way,o.d),o.yaw,at,was[1],about):
+			o.d=was[0]
+			o.yaw=was[1]
+			o.speed=maxf(0.,was[2]-dt*4.)
+			o.held+=dt
+			# They wait for each other, or somebody has lain down in her way.
+			if o.held>5.:o.plan=true
 		var p=on(o.way,o.d)
-		if !seen(p,OFF,MAST):
-			drifters.remove_at(i)
-			b.node.queue_free()
-			continue
-		var next=on(o.way,minf(o.len,o.d+.8))
-		var turn=0.
-		if next.distance_to(p)>.02:
-			turn=angle_difference(o.yaw,-p.angle_to_point(next))
-			o.yaw=rotate_toward(o.yaw,-p.angle_to_point(next),dt*.9)
-		o.speed=move_toward(o.speed,2.5*clampf(1.4-absf(turn),0.,1.) if o.d<o.len-.1 else 0.,dt*1.2)
-		o.d=minf(o.len,o.d+o.speed*dt)
-		b.p=p
-		pose(b,p,o.yaw)
-		if o.d>=o.len-.1:
+		o.b.p=p
+		pose(o.b,p,o.yaw)
+		if !o.plan and o.late<=0. and o.d>=o.len-.1:
 			o.wait+=dt
-			if o.wait>3.:
-				# The camera came along. Further out.
-				o.wait=0.
-				var f=fleet()
-				var start=f.deep.nearby(p,3.) if f else null
-				var way=offing(start,12.) if start!=null else null
-				if way!=null:
-					o.way=[p]+Array(f.deep.route(start,way[0]))
-					o.len=long(o.way)
-					o.d=0.
+			# The camera came along. Further out.
+			if o.wait>3.:o.plan=true
 
 func pose(b,p,yaw):
 	var basis=w.frame(p)
@@ -887,37 +1096,6 @@ func pose(b,p,yaw):
 
 func step():
 	if g.tick_count%10==0:_boats()
-	if g.tick_count%10==5:_give_way()
-
-# Two that would run into each other: the one behind takes in the oars. Never
-# for long, so nobody waits for good.
-func _give_way():
-	var f=fleet()
-	if !f:return
-	var others=[]
-	for c in f.items:
-		if !c.air and c.hp>0.:others.append([c.p,c.heading,c.id if c.has("raid") else 0])
-	if others.size()<1:return
-	for o in guests_at_sea():others.append([o[0],o[1],0])
-	for c in f.items:
-		if !c.has("raid") or c.air:continue
-		var held0=c.get("held",0)
-		c.ease=1.
-		if c.phase!="moving":
-			c.held=0
-			continue
-		var bow=Vector2.from_angle(-c.heading)
-		var near=false
-		for o in others:
-			if o[2]==c.id or o[0].distance_squared_to(c.p)>36.:continue
-			var ahead=(o[0]-c.p).dot(bow)
-			if ahead<-.3 or o[2]>c.id and ahead<1.5:continue
-			if abreast(c.p+bow*1.2,c.heading,o[0],o[1])<1.15:near=true
-		if near and held0<28:
-			c.ease=.12
-			c.held=held0+1
-		elif !near:c.held=maxi(0,held0-1)
-
 func render(dt):
 	frames+=1
 	if blind:return

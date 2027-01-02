@@ -21,7 +21,7 @@ func _init(game):
 	w=g.world
 
 func register(node,p,kind,scale,angle,side,solid=true,lab=false):
-	var core=(kind=="house" and (p==g.BASE or p==g.RED))
+	var core=(kind=="house" and g.tribes.at_home(p)>=0)
 	var key="hearth" if core else kind
 	var hit_points={"hearth":480.,"house":125.,"hall":174.,"beacon":95.,"stockade":31.,"shrine":215.,"statue":160.}.get(POST_KEY.get(key,key),135.)
 	var tag={"id":next,"node":node,"p":p,"kind":key,"scale":scale,"side":side,"angle":angle,"solid":solid,"max":hit_points,"hp":hit_points,"lab":lab,"touched":.0,"tone":0.,"alive":true}
@@ -36,11 +36,12 @@ func post(p,team=-1):
 		if r.alive and (team<0 or team==r.side) and r.p.is_equal_approx(p):return r
 	return null
 
-func damage_area(p,radius,amount,velocity=Vector2.ZERO,side=-1,touched=null,cause="impact"):
+# side: who strikes. His own and his allies' posts stay whole, see tribes.gd spares().
+func damage_area(p,radius,amount,velocity=Vector2.ZERO,side=-1,touched=null,cause="impact",friendly=false):
 	if amount<=0.:return 0
 	var n=0
 	for r in records:
-		if !r.alive or (side!=-1 and r.side!=-1 and side!=r.side):continue
+		if !r.alive or (r.side!=-1 and g.tribes.spares(side,r.side,friendly)):continue
 		var distance=p.distance_to(r.p)
 		if distance>radius+minf(.63,r.scale*.29):continue
 		var seen="post/"+str(r.id)
@@ -111,8 +112,10 @@ func break_up(r,velocity=Vector2.ZERO,silent=false,cause="collapse"):
 		g.hp=.0
 	if r.solid:w.unblock(r.p)
 	if is_instance_valid(g.climate):
-		for tree in g.climate.woods.duplicate():
-			if tree.node==node:g.climate.woods.erase(tree)
+		for k in range(g.climate.woods.size()-1,-1,-1):
+			if g.climate.woods[k].node==node:
+				g.climate.woods.remove_at(k)
+				if g.rites:g.rites.fires.trees.gone(k)
 	if r.lab:
 		for item in g.lab_sites.duplicate():
 			if item.p.is_equal_approx(r.p):g.lab_sites.erase(item)
@@ -145,6 +148,7 @@ func refresh():
 	positions.resize(20)
 	w.sea_mat.set_shader_parameter("sites",positions)
 	w.sea_mat.set_shader_parameter("site_count",n)
+	w.tread_yards()
 
 func step(dt):
 	if hits.is_empty():return

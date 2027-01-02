@@ -148,4 +148,4 @@ static func lay(w,at:Vector2i,h:float):
 	if w.army:w.army.raise(row*w.W+col,h)
 
 static func settle(w):
-	w.tex.update(w.heights)
+	w.shown()

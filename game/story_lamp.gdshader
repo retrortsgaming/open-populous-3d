@@ -1,5 +1,6 @@
 shader_type spatial;
 render_mode cull_disabled,diffuse_burley;
+#include "res://land_air.gdshaderinc"
 // The small lantern of the campaign: dark straw cap, iron ribs, oiled panes.
 // COLOR.r is the cap, COLOR.g iron, COLOR.b shade. lit 0 is a cold lamp by day.
 uniform sampler2D map:source_color,filter_linear_mipmap_anisotropic;
@@ -21,4 +22,5 @@ void fragment(){
 	ROUGHNESS=mix(.88,.34,pane*(1.-lit));
 	SPECULAR=mix(.15,.5,pane*(1.-lit));
 	EMISSION=pane*lit*warm*(.55+1.75*mid*mix(.45,1.,face))+c*lit*(1.-pane)*(1.-smoothstep(.38,.40,at.y))*vec3(.9,.42,.14)*.22+ALBEDO*bounce.rgb*.04;
+	EMISSION+=land_air(VERTEX,VIEW,VIEW_MATRIX);
 }

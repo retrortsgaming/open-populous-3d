@@ -8,6 +8,7 @@ var frames={}
 var foam       # wake and seam of every skiff
 const NearField=preload("res://near_field.gd")
 const Foam=preload("res://boat_wake.gd")
+const Sailcloth=preload("res://sailcloth.gd")
 const SAIL_SCALE=Vector3(1.94,1.71,2.50)
 const AIR_SCALE=Vector3(2.08,1.91,2.08)
 func _init(system):
@@ -31,8 +32,8 @@ func prepare():
 	for i in 4:
 		gear.stick(Vector3(-.305,-.245,(i-1.5)*.032),Vector3(-.52,-.419,(i-1.5)*.056),.033,gear.LIGHT,.025)
 	gear.done("blade_oar")
-	for side in 2:
-		var dye=Color("df4022") if side else Color("3488f1")
+	for side in 4:
+		var dye=[Color("3488f1"),Color("df4022"),Color("35ad5a"),Color("eeb02c")][side]
 		gear.start("jack"+str(side))
 		gear.stick(Vector3.ZERO,Vector3(0,.62,0),.016,gear.DARK)
 		gear.stick(Vector3(0,.61,0),Vector3(0,.694,0),.039,gear.BIND,.009)
@@ -44,7 +45,7 @@ func prepare():
 const BENCH=[Vector3(-.76,.206,.0),Vector3(.15,.193,.0),Vector3(.97,.21,.0)]
 func hull_visual(c,parent):
 	prepare()
-	var art=g.climate.draw_asset("air" if c.air else "skiff",c.p,1.,c.get("heading",c.get("angle",.0)),c.team==1,.0 if c.air else .098)
+	var art=g.climate.draw_asset("air" if c.air else "skiff",c.p,1.,c.get("heading",c.get("angle",.0)),c.team,.0 if c.air else .098)
 	var body=Node3D.new()
 	parent.add_child(body)
 	art.reparent(body,false)
@@ -63,7 +64,7 @@ func restore_wreck(b):
 	v.flag.rotation.y=b.get("flag",.0)
 	if !b.air:
 		v.rudder.rotation.y=b.get("rudder",.0)
-		v.sheet.set_instance_shader_parameter("reef",b.get("reef",.0))
+		Sailcloth.show(v.sheet,1.-b.get("reef",.0))
 	return v.node
 
 func create(c,fade=false):
@@ -77,33 +78,69 @@ func create(c,fade=false):
 	if view.ramp:view.lens.components.append(view.ramp)
 	frames[c.id]=view
 	display(c)
-func display(c):
+# The rules move a boat 40 times a second, now and then two steps in one picture or
+# none. She is drawn a little later than they have her, at her place between two of
+# those steps, so she goes on evenly in every picture. live off: exactly where they
+# have her.
+func behind()->float:
+	return ceilf(g.settings.speed)+2. if g.evening else 1.
+
+func between(c,v,live:bool)->Dictionary:
+	var now={"tick":g.tick_count,"p":c.p,"heading":c.heading,"alt":c.alt,"bank":c.bank,"velocity":c.velocity}
+	var past:Array=v.get("past",[])
+	v.past=past
+	if !live or !past.is_empty() and (g.tick_count<past[-1].tick or g.tick_count-past[-1].tick>16 or past[-1].p.distance_squared_to(c.p)>4.):past.clear()
+	if !past.is_empty() and past[-1].tick==g.tick_count:past[-1]=now
+	else:past.append(now)
+	var at:float=g.tick_count+g.step_bank*40.-behind()
+	while past.size()>2 and past[1].tick<=at:past.pop_front()
+	var a=past[0]
+	var b=past[mini(1,past.size()-1)]
+	var k=clampf((at-a.tick)/maxf(b.tick-a.tick,1.),.0,1.)
+	var out={"heading":a.heading+angle_difference(a.heading,b.heading)*k}
+	for key in ["p","alt","bank","velocity"]:out[key]=lerp(a[key],b[key],k)
+	v.shown=out.p
+	return out
+
+# Where the picture has her: for a lens that follows.
+func place(c)->Vector2:
+	return frames[c.id].get("shown",c.p) if frames.has(c.id) else c.p
+
+func display(c,live=false):
 	var v=frames[c.id]
 	var node=v.node
-	var riding=g.elapsed*1.67+c.id*1.36
+	var clock=g.elapsed+(g.step_bank-behind()*.025 if live else .0)
+	var riding=clock*1.67+c.id*1.36
 	if fleet.slips and fleet.slips.live.has(c.id):
 		fleet.slips.show(c,v,riding)
 		return
 	if c.air and c.has("raise"):
 		fleet.raising.show(c,v,riding)
 		return
-	var normal=w.up(c.p)
-	var basis=w.frame(c.p).rotated(normal,c.heading)
-	var vertical=c.alt
+	var pose=between(c,v,live)
+	var normal=w.up(pose.p)
+	var basis=w.frame(pose.p).rotated(normal,pose.heading)
+	var vertical=pose.alt
 	if c.air:
-		basis=basis.rotated(basis.x,sin(riding*.73)*.033+c.bank*.28)
-		basis=basis.rotated(basis.z,.025*cos(riding*.6)-.024*c.velocity)
+		basis=basis.rotated(basis.x,sin(riding*.73)*.033+pose.bank*.28)
+		basis=basis.rotated(basis.z,.025*cos(riding*.6)-.024*pose.velocity)
 		vertical+=sin(riding*.87)*(.075 if c.dock==null else .024)
 	else:
-		var wave=g.water.hull(c.p,basis,SAIL_SCALE.x,g.elapsed)
-		basis=wave.basis.rotated(wave.basis.x,sin(riding*1.23)*.016-c.bank*.19)
-		basis=basis.rotated(basis.z,.009*cos(riding*1.63)+.007*c.velocity)
-		vertical+=wave.origin.length()-w.R-maxf(.0,w.altitude(c.p))+sin(riding*1.86)*.007
-		v.rudder.rotation.y=c.bank*1.56+.04*sin(riding*.74)
+		var wave=g.water.hull(pose.p,basis,SAIL_SCALE.x,clock,live)
+		basis=wave.basis.rotated(wave.basis.x,sin(riding*1.23)*.016-pose.bank*.19)
+		basis=basis.rotated(basis.z,.009*cos(riding*1.63)+.007*pose.velocity)
+		vertical+=wave.origin.length()-w.R-maxf(.0,w.altitude(pose.p))+sin(riding*1.86)*.007
+		v.rudder.rotation.y=pose.bank*1.56+.04*sin(riding*.74)
 	node.transform=Transform3D(basis,normal*(w.R+vertical))
 	v.flag.rotation.y=.118*sin(riding*1.68)
 	if !c.air:
-		v.sheet.set_instance_shader_parameter("reef",smoothstep(.0,1.,c.reef))
+		# The rules are done with it in half a second. A sail takes longer to come down
+		# and to go up: the picture follows them at its own pace.
+		var open0=1.-smoothstep(.0,1.,c.reef)
+		var gone:float=clock-v.get("sail_clock",-INF)
+		v.sail_clock=clock
+		v.open=move_toward(v.open,open0,gone*(.62 if v.open<.4 else 1.)) if v.has("open") and gone>=.0 and gone<1. else open0
+		Sailcloth.show(v.sheet,v.open)
 		v.ramp.visible=c.hatch>.006 and c.dock!=null and c.dock.distance_to(c.p)>.56
 		if v.ramp.visible:
 			var land=w.spot(c.dock,.045)
@@ -119,14 +156,15 @@ func display(c):
 		var i=u.ferry_slot
 		var seat
 		if c.air:
-			seat=fleet.Basket.seat(i,!c.team and fleet.Basket.archer(u))
+			seat=fleet.Basket.seat(i,g.tribes.led(c.team) and fleet.Basket.shooter(u))
 		else:
 			seat=BENCH[i>>1]+Vector3(.0,-.006,.164 if i%2 else -.164)
 		var home=node.transform*seat
 		var ready=basis.rotated(basis.y,PI*.5+(.105 if i%2 else -.105))
 		if u.ride>=1.:
 			# An archer in a balloon of ours turns to the mark, see basket.gd.
-			if c.air and !c.team and fleet.Basket.archer(u):ready=basis.rotated(basis.y,u.yaw-c.heading)
+			# The Navigator turns to her spell in either craft, see fleet.gd.
+			if u.hero or (g.tribes.led(c.team) and fleet.Basket.shooter(u)):ready=basis.rotated(basis.y,u.yaw-pose.heading)
 			u.node.transform=Transform3D(ready,home)
 			continue
 		# Rig and body stay live. The first step reaches the foot of the
@@ -175,6 +213,9 @@ func rail(c,t,foot,i):
 		return t.origin+course*.377+t.basis.y*.566
 	return t.origin+t.basis.y*.281+(foot-t.origin).slide(t.basis.y).normalized()*.317
 func start_crossing(c,u):
+	# The way aboard takes as long as it is. Between two steps the picture has
+	# people elsewhere on every PC, so a shared match measures from their place.
+	if g.shared:u.node.transform=Transform3D(w.frame(u.p).rotated(w.up(u.p),u.yaw),w.spot(u.p,.012))
 	var vehicle=frames[c.id].node.transform
 	var normal=vehicle.basis.y
 	u.ride_start=u.node.basis.orthonormalized()
@@ -243,7 +284,7 @@ func render(dt=.0):
 	if fleet.raising:fleet.raising.draw()
 	foam.tick()
 	for c in fleet.items:
-		display(c)
+		display(c,dt>.0 and g.state=="play")
 		if !c.air:
 			var L=fleet.slips.live.get(c.id) if fleet.slips else null
 			var v=frames[c.id]
@@ -254,7 +295,7 @@ func render(dt=.0):
 		# A boat that sails in finished shows itself far out, like any other.
 		if fleet.slips and fleet.slips.live.has(c.id) and fleet.slips.live[c.id].mode!="come":continue
 		var lens=frames[c.id].lens
-		lens.step(g,dt,c.id==fleet.current)
+		lens.step(g,dt,fleet.is_picked(c))
 	foam.draw()
 
 func wreck(c):

@@ -145,7 +145,7 @@ func shore_hit(z):
 	g.shake.hit("landfall",z.p,1.,z.dir)
 	g.mixbus.spot("splash",z.p,.55,.49,z.token)
 	g.mixbus.s45.struck(g.mixbus,"wave",z.p,.55,z.token)
-	if z.side==0:g.inform("Tsunami   /   The breaker reached land",1.3)
+	if g.tribes.here(z.side):g.tribes.tell(z.side,"Tsunami   /   The breaker reached land",1.3)
 
 func process(z,fires):
 	if g.mixbus.has_method("follow"):
@@ -175,7 +175,7 @@ func process(z,fires):
 	# Test exact sweeps of the moving front. Touch each body only once.
 	# Ship passengers remain sheltered until the craft itself fails.
 	for u in g.units.duplicate():
-		if u.hp<=0 or u.ship or z.hits.has(u.id):continue
+		if u.hp<=0 or u.ship or z.hits.has(u.id) or g.tribes.spares(z.side,u.team,true):continue
 		var point:Vector2=g.bodies.target_point(u)
 		var q=point-z.p
 		var drift=q.dot(z.dir)
@@ -206,7 +206,7 @@ func process(z,fires):
 	if g.fleet:
 		for c in g.fleet.items.duplicate():
 			var key="hull_"+str(c.id)
-			if c.hp<=.0 or z.hits.has(key):continue
+			if c.hp<=.0 or z.hits.has(key) or g.tribes.spares(z.side,c.team,true):continue
 			if c.air and c.alt>maxf(.0,w.altitude(c.p))+1.64:continue
 			var power=contact(z,c.p,.37)
 			if power<=.0:continue

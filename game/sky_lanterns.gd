@@ -256,8 +256,8 @@ var signs
 func _init(game):
 	g=game
 	w=g.world
-	mm=pool(g.board,LIMIT)
-	for i in 2:
+	mm=pool(g.board,LIMIT+ORDINARY*maxi(0,g.tribes.n-2))
+	for i in g.tribes.n:
 		var homes=[]
 		for house in g.dwellings:
 			if house.team==i:homes.append(house)
@@ -1008,7 +1008,7 @@ class ShoreSigns:
 		# a smaller craft describes a slow circle until help arrives.
 		vessel=g.climate.draw_asset("skiff",coast,1.,.0,false,.098)
 		vessel.name="LastOar" if chapter==7 else "Ferry"
-		vessel.get_child(0).set_instance_shader_parameter("reef",.91 if chapter==7 else .57)
+		preload("res://sailcloth.gd").show(vessel.get_child(0),.0 if chapter==7 else .43)
 		vessel.visible=false
 		if chapter==7:
 			g.fleet.art.prepare()

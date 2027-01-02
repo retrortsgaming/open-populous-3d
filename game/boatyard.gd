@@ -89,7 +89,7 @@ static func face(g,p,way0:Vector2)->Vector2:
 
 # Once a second.
 static func mend(g):
-	if !g.village.docks[0] and !g.village.docks[1]:return
+	if g.village.docks.max()==0:return
 	# The foot of a new way counts as a bank for other boats, once none is there.
 	for id in g.world.lanes:
 		var lane=g.world.lanes[id]
@@ -97,7 +97,7 @@ static func mend(g):
 		if g.fleet.items.any(func(c):return !c.air and lane[0].any(func(k):return c.p.distance_squared_to(Vector2(k)*.5)<4.4)):continue
 		lane[2]=true
 		g.fleet.deep.edit(g.world.lane_box(lane[0]))
-	for side in 2:
+	for side in g.tribes.n:
 		if !g.village.docks[side]:continue
 		var posts=yards(g,side)
 		for c in g.fleet.items:
@@ -105,7 +105,7 @@ static func mend(g):
 			for s in posts:
 				if near(g,s,c.p):
 					c.hp=minf(c.max,c.hp+MEND)
-					if !side and g.visible_at(c.p):g.mixbus.work_hit(c.p,c.id,"frame")
+					if side==g.me and g.visible_at(c.p):g.mixbus.work_hit(c.p,c.id,"frame")
 					break
 
 # From the shed or from the foot of its way: a boat that was launched there lies
@@ -126,12 +126,14 @@ static func near(g,s,p,reach=REACH)->bool:
 # and with dyed on the painted cloth and posts take the colour of their side.
 static func paint(g,name,map,dyed):
 	var paints=[]
-	for side in 2 if dyed else 1:
+	# These models outlive a match: the next one may have four tribes.
+	for side in 4 if dyed else 1:
 		var mat=ShaderMaterial.new()
 		mat.shader=preload("res://landscape.gdshader")
 		mat.set_shader_parameter("detail",0)
 		mat.set_shader_parameter("map",map)
 		if dyed:mat.set_shader_parameter("yard",1+side)
+		if dyed and side>1:mat.set_shader_parameter("banner",g.tribes.BANNER[side])
 		g.mats[name+str(side)]=mat
 		paints.append(mat)
 	return paints
@@ -204,7 +206,7 @@ static func warm(g,c):
 	mesh.set_meta("front",minf(front-.03,1.25))
 	mesh.set_meta("down",down)
 	mesh.set_meta("feet",feet.map(func(f):return f[1]/f[2]))
-	for side in 2:c.meshes["slipway"+str(side)]=mesh
+	for side in 4:c.meshes["slipway"+str(side)]=mesh
 	var kit=pieces_of(g,"slipway")
 	if !kit.is_empty():
 		var bank={"paints":paint(g,"slipway_paint",kit.map_plank0,true)}
@@ -242,7 +244,7 @@ static func open_shed(g,c,mesh,pose,box):
 	var kit=pieces_of(g,"boatyard_kit")
 	for key in ["yard","awning","ribs"]:kit[key].resource_name="boatyard_"+key
 	for id in mesh.get_meta_list():kit.yard.set_meta(id,mesh.get_meta(id))
-	for side in 2:c.meshes["slipway"+str(side)]=kit.yard
+	for side in 4:c.meshes["slipway"+str(side)]=kit.yard
 	c.meshes.shed_awning=kit.awning
 	c.meshes.keel_ribs=kit.ribs
 	var bank=mesh.get_meta("timber")

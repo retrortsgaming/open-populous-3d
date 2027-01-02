@@ -46,6 +46,8 @@ func _init(game):
 		"breaches":0,"flank_until":.0,"next_flank":.0,"flanks":0,"sea_raids":0,"landfall":0,"invasion":0,
 		"observed_at":[-100.,-100.,-100.,-100.],"decay_at":[-100.,-100.,-100.,-100.],"staged":false,"gather_until":.0,"gather":null,"sprints":0,"stages":0,"contest_at":.0,
 		"war":War.fresh(),"envoy":Homes.fresh(),"bolt":{},"next_chore":3.,"pincer":false,"enlist":{"id":0,"until":.0}}
+	for i in range(4,g.gates.size()): # a shared map may have five
+		for pair in [["intelligence",0],["shapes",0],["observed_at",-100.],["decay_at",-100.]]:s[pair[0]].append(pair[1])
 	for u in g.units:
 		if u.team and u.hero:s.hero=u.id
 	for i in 3:s.paths[i]=w.path(g.RED,g.gates[i].p)
@@ -94,7 +96,7 @@ func refresh():
 	observed=[]
 	camps=[]
 	nearby=[]
-	counts={"hand":0,"guardian":0,"slinger":0,"mender":0,"navigator":0,"lodge":0,"hall":0,"lookout":0,"work":0,"people":0,"turncoat":0,"dyehouse":0,"boatyard":0}
+	counts={"hand":0,"guardian":0,"slinger":0,"mender":0,"navigator":0,"lodge":0,"hall":0,"lookout":0,"work":0,"people":0,"turncoat":0,"dyehouse":0,"boatyard":0,"mage":0}
 	hero=g.by_id(s.hero)
 	for slot in v.sites:
 		if slot.team and slot.state!="ruin":
@@ -318,6 +320,11 @@ func train():
 		elif counts.mender<1 or (counts.mender*7<forces and forces>11):id="mender"
 		elif counts.guardian<4:id="guardian"
 		elif counts.slinger*2<forces:id="slinger"
+	# One Mage, once there is an army he can stand behind.
+	if id!="hand" and !g.mission and v.halls[1] and g.elapsed>210. and g.mage.wanted(1,troops.size()):
+		if price("mage",reserve()):id="mage"
+		# He is dear: save for him as long as nobody is at the door.
+		elif !s.alert and troops.size()>=10 and s.light<A.ACTIONS.mage.light+12.:return
 	# A spy is a luxury. An army that has been beaten needs fighters first.
 	if id!="hand" and g.covert and (g.mission or troops.size()>=8) and g.covert.wants_spy(self):id="turncoat"
 	if !price(id,0 if id=="hand" else reserve()):return
@@ -374,14 +381,14 @@ func step(dt):
 	elif s.returning>0.:
 		s.returning=maxf(.0,s.returning-dt)
 		if s.returning<=.0:
-			var u=g.spawn(g.RED+Vector2(-1.43,2.38),1,true)
+			var u=g.spawn(g.RED+Vector2(-1.43,2.38) if w.match_map.is_empty() else g.near_home(1,Vector2(1.97,-1.7)),1,true)
 			if u:
 				s.hero=u.id
 				if !g.porter.home_door(u):g.fx.burst(u.p,g.FIRE,1.32)
 				if g.worship:g.worship.returned(u)
 			else:s.returning=2.
 	elif !g.by_id(s.hero):
-		s.returning=14.
+		s.returning=A.RIVAL_RETURN
 	credit(dt)
 	if !s.trains.is_empty():
 		s.trains[0].left-=dt
@@ -499,9 +506,9 @@ func alarm(gate=-1):
 	s.quiet_until=g.elapsed+88.
 	g.mixbus.fx("horn",.56,6.)
 	if gate>=0:
-		g.inform("An Ember raiding party is marching on the %s gate."%g.gates[gate].name,4.)
+		g.inform("Enemies are marching on the %s gate."%g.gates[gate].name,4.)
 		return
-	g.inform("An Ember raiding party is marching on your hearth. Space to return.",4.)
+	g.inform("Enemies are marching on your hearth. Space to return.",4.)
 
 
 func channel_plan(i):
@@ -636,7 +643,7 @@ func open_road(p):
 	s.routes_fixed+=1
 	if g.elapsed>=s.last_reminder+46.:
 		s.last_reminder=g.elapsed
-		g.inform("The rival navigator is raising a crossing.",2.89)
+		g.inform("The enemy Navigator is making a land bridge.",2.89)
 
 func raise_crossing():
 	if !hero or !ready(hero) or hero.cast>.02 or hero.delay>.0 or g.elapsed<s.cast_after or !w.edits.is_empty() or !price("upwell"):return false
@@ -966,6 +973,9 @@ func cast(id,p):
 	pay(id)
 	chant(id,p)
 	if id=="bloom":g.bloom(p,1)
+	elif id=="hornets":
+		g.mixbus.spot("hornets",p,.6,.2)
+		g.omens.swarm(p,1)
 	else:g.rites.cast(id,p,hero.p,1)
 	return true
 
@@ -1148,7 +1158,7 @@ func warn_flank():
 		if !c or c.phase!="moving" or c.action=="diverted" or c.passengers.is_empty():return
 		s.sea_raids+=1
 		g.mixbus.fx("horn",.54,6.)
-		g.inform("A rival "+("balloon" if c.air else "skiff")+" is approaching your hearth. Space to return.",4.1)
+		g.inform("An enemy "+("balloon" if c.air else "skiff")+" is approaching your hearth. Space to return.",4.1)
 
 func coastal_target(c):
 	if !c.air:

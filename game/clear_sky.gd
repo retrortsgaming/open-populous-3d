@@ -48,8 +48,8 @@ static func columns(g,p:Vector2,reach:float=NEAR,stage=null,crowns:bool=true)->A
 	for post in w.occupied:
 		if post[1]<.34 or away(w,post[0],p)>reach+post[1]:continue
 		var low=maxf(.0,w.altitude(post[0]))
-		# Eaves stand out over the wall the ground is taken by.
-		out.append([post[0],post[1]+.15,low-.5,low+HOUSE,ROOF])
+		# Eaves, and the cloth of a flag, stand out over the wall the ground is taken by.
+		out.append([post[0],post[1]+.27,low-.5,low+HOUSE,ROOF])
 	for t in g.climate.towers:
 		if away(w,t.p,p)>reach+1.:continue
 		var low=maxf(.0,w.altitude(t.p))

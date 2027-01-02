@@ -253,6 +253,7 @@ static func grey_hull(c):
 		var bare=Shader.new()
 		bare.code="""shader_type spatial;
 render_mode cull_disabled,diffuse_burley;
+#include "res://land_air.gdshaderinc"
 uniform sampler2D map:source_color,filter_linear_mipmap_anisotropic;
 varying float along;
 void vertex(){along=VERTEX.x;}
@@ -263,6 +264,7 @@ void fragment(){
 	ROUGHNESS=.92;
 	SPECULAR=.2;
 	if(!FRONT_FACING)NORMAL=-NORMAL;
+	EMISSION+=land_air(VERTEX,VIEW,VIEW_MATRIX);
 }"""
 		var wood=ShaderMaterial.new()
 		wood.shader=bare

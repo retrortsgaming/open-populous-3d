@@ -222,6 +222,7 @@ static func wide_beach(c,p:Vector2)->Dictionary:
 			near=bay.p
 	return S.stage_shore(c,near,4.,8.)
 
+const Sailcloth=preload("res://sailcloth.gd")
 # The whole sail comes down to the boom's rope and the mast bows with it: a dip
 # that is read across a mile of water. It stays down for a breath.
 static func dip(c,o):
@@ -229,9 +230,9 @@ static func dip(c,o):
 	var level:Basis=o.hull.basis
 	while c.running() and c.t<t0+3. and is_instance_valid(o.sheet):
 		var k=smoothstep(.0,.9,c.t-t0)*(1.-smoothstep(1.8,3.,c.t-t0))
-		o.sheet.set_instance_shader_parameter("reef",.95*k)
+		Sailcloth.show(o.sheet,1.-.95*k)
 		o.hull.basis=Basis(Vector3.RIGHT,-.24*k)*level
 		await c.beat
 	if is_instance_valid(o.sheet):
-		o.sheet.set_instance_shader_parameter("reef",.0)
+		Sailcloth.show(o.sheet,1.)
 		o.hull.basis=level

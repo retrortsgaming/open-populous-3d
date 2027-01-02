@@ -196,6 +196,11 @@ func insignia(symbol,o,tint):
 			_stroke(o,[Vector2(-7,-8),Vector2(7,-8),Vector2(7,8),Vector2(-7,8),Vector2(-7,-8)],tint)
 			h.brush.draw_line(o+Vector2(-4,-8),o+Vector2(-4,8),tint,1.3,true)
 			h.brush.draw_colored_polygon(PackedVector2Array([o+Vector2(-1,-8),o+Vector2(4,-8),o+Vector2(4,2),o+Vector2(1.5,0),o+Vector2(-1,2)]),tint)
+		"together":
+			# Two people side by side.
+			for side in [-1,1]:
+				h.brush.draw_circle(o+Vector2(side*5,-4.5),3.3,tint,false,1.8,true)
+				h.brush.draw_arc(o+Vector2(side*5,8),5.2,PI,TAU,14,tint,1.8,true)
 		"resume":
 			_stroke(o,[Vector2(-5,-8),Vector2(8,0),Vector2(-5,8),Vector2(-5,-8),Vector2(8,0)],tint)
 		"back":

@@ -7,25 +7,24 @@ float wind_growth(float t){
 	return smoothstep(.034,.952,t);
 }
 vec2 wind_center(float h,float t){
-	vec2 tilt=vec2(.81*sin(2.07*t+3.89*h+variant),.53*cos(4.28*h+1.52*t-variant));
-	vec2 wiggle=vec2(cos(t*4.1-7.*h+variant),sin(t*3.19-9.*h-variant));
-	vec2 pull=vec2(.197*sin(4.15*t-variant),.143*cos(4.67*t+variant));
-	return h*(tilt+.179*wiggle)-forward_axis*(h*h*1.17)+pull*sin(PI*h);
+	// twister.gd carries people round this same line.
+	vec2 tilt=vec2(.62*sin(1.37*t+2.6*h+variant),.46*cos(2.8*h+1.12*t-variant));
+	return h*tilt-forward_axis*(h*h*.95);
 }
 vec2 wind_radial(float turn,float h,float t){
 	float a=turn*TAU;
-	float curl=.089*sin(a*3.+h*7.13-4.9*t)+.057*sin(a*5.-3.81*t-h*4.6);
+	float curl=.041*sin(a*3.+h*7.13-4.9*t)+.022*sin(a*5.-3.81*t-h*4.6);
 	return vec2(cos(a),sin(a))*(1.+curl);
 }
 float wind_width(float h,float layer,float t){
-	float bend=.106*sin(10.3*h-5.01*t+variant+.74*layer)+.067*cos(17.*h-4.39*t+1.65*layer);
-	float throat=.115+.153*layer;
-	float cap=pow(h,1.58)*(1.12+.923*layer);
+	float bend=.052*sin(7.3*h-4.01*t+variant+.74*layer)+.021*cos(12.*h-3.39*t+1.65*layer);
+	float throat=.24+.19*layer;
+	float cap=pow(h,1.42)*(1.62+1.08*layer);
 	float foot=1.-smoothstep(.0,.317,h);
-	return (throat+cap+bend)*(.61+.39*wind_growth(t))+.437*foot*foot;
+	return (throat+cap+bend)*(.61+.39*wind_growth(t))+.62*foot*foot;
 }
 float wind_height(float h,float layer,float t){
-	return (5.33+.46*layer)*(.32+.68*wind_growth(t))*h;
+	return (7.7+.5*layer)*(.32+.68*wind_growth(t))*h;
 }
 vec3 wind_spot(vec2 delta,float h,float height){
 	// The foot hugs the hillside. Rising dust crosses horizontal terrain

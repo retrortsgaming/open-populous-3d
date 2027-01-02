@@ -203,7 +203,7 @@ func shape(c,rows:Array,blend:float,high,roll:float=EASE*.5):
 	for row in edits:
 		if !was.has(row[0]):was[row[0]]=w.raw(row[0].x,row[0].y)
 		w.lend(row[0].x,row[0].y,row[1])
-	w.tex.update(w.heights)
+	w.shown()
 	for row in stands:
 		var lift=maxf(.0,w.altitude(row[1]))-row[2]
 		if absf(lift)<.004:continue
@@ -260,7 +260,7 @@ func dress(box:Rect2):
 func undo():
 	if !is_instance_valid(w):return
 	for at in was:w.lend(at.x,at.y,was[at])
-	if !was.is_empty():w.tex.update(w.heights)
+	if !was.is_empty():w.shown()
 	was={}
 	for i in range(moved.size()-1,-1,-1):
 		var row=moved[i]

@@ -2,6 +2,7 @@ shader_type spatial;
 // The tsunami itself. An opaque swept surface with weight: a long back, a
 // thick crest, a throwing lip and a hollow face. Solid water, not a film.
 render_mode cull_disabled,skip_vertex_transform,specular_schlick_ggx,alpha_to_coverage;
+#include "res://land_air.gdshaderinc"
 global uniform float tide_radius;
 uniform sampler2D field:filter_linear,repeat_enable;
 uniform sampler2D foam_map:filter_linear_mipmap_anisotropic,repeat_enable;
@@ -201,4 +202,5 @@ void fragment(){
 	ALPHA_SCISSOR_THRESHOLD=.45;
 	ALPHA_ANTIALIASING_EDGE=.3;
 	ALPHA_TEXTURE_COORDINATE=vec2(x,v*8.)*256.;
+	EMISSION+=land_air(VERTEX,VIEW,VIEW_MATRIX);
 }

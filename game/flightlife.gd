@@ -1,8 +1,10 @@
 extends RefCounted
 
-# Small wildlife is presentation only. The coast follows absolute time,
-# while forest launches and startles are recorded in fixed simulation ticks.
-# It never asks the match or the engine for random numbers.
+# Small wildlife is presentation only. Birds are rare: one visit, gulls over a beach or
+# macaws from a tree, then four to six minutes of empty sky (visit). When and where looks
+# at the camera of this PC and throws dice of its own. Forest launches and startles are
+# recorded in fixed simulation ticks. It never asks the match for random numbers.
+# A shared map has its birds from net/shared_fauna.gd.
 const Bird=preload("res://flight_feather.gd")
 const Plumage=preload("res://flightlife.gdshader")
 const SEA=8
@@ -11,6 +13,10 @@ const FLUSH=3
 const SHY=264
 const REST=1040
 const NULL_TIME=-10000
+const NEAR=9.           # no bird flies nearer to the lens (people are 1.0 tall)
+const FIRST=[40.,120.]  # seconds before the first birds of a match
+const CALM=[240.,360.]  # empty sky between two visits
+const FRIGHT=4800       # ticks between two flocks that people or spells startle, at least
 const STIRS={"shove":5.6,"skyfire":9.2,"fireball":6.2,"bridge":6.,"upwell":6.,
 	"undertow":7.,"quake":10.,"crack":5.,"gust":6.,"tempest":8.6,
 	"caldera":10.,"collapse":5.3,"breaker":7.3,"hull":6.3,"landfall":9.6,"wash":4.5}
@@ -34,10 +40,18 @@ var raptor_weight=.0
 var menu=false
 var gulls=0
 var parrots=0
+var spots=[]           # for the tests: who is drawn now and where
+var luck=RandomNumberGenerator.new()
+var due=-1.
+var before=-INF
+var passing=null        # the beach with gulls now
+var frights=0           # no startled flock before this tick
+var look_back=false     # the clock of a story scene: its beaches keep their old rhythm
 
 func _init(game):
 	g=game
 	w=g.world
+	luck.randomize()
 	scene=Node3D.new()
 	scene.name="IslandFlocks"
 	g.board.add_child(scene)
@@ -141,7 +155,8 @@ func bay(anchor,index):
 	var metric0=Vector2(1./maxf(.42,cos(point.y/w.R)),1.)
 	bays.append({"id":id,"p":point,"u":outward*metric0,"v":tangent*metric0,"metric":metric0,
 		"duration":duration,"period":period,"onset":onset,"s":s,"start":NULL_TIME,
-		"count":2 if id==0 else (3 if seed0>.86 else (2 if seed0>.37 else 1)),"heard":-1})
+		"count":2 if id==0 else (3 if seed0>.86 else (2 if seed0>.37 else 1)),"heard":-1,
+		"begun":-INF,"many":1,"bent":1.,"long":1.,"rise":.0,"big":1.})
 
 func perch(o):
 	var bounds:AABB=g.sight.bounds[o.kind]
@@ -181,18 +196,22 @@ func grove(anchor,woods,exact=null):
 	var a:Vector3=perch(start)
 	var b:Vector3=perch(stop)
 	roosts.append({"id":id,"source":start,"end":stop,"a":a,"b":b,"p":start.p,
-		"start":NULL_TIME,"cause":0,"s":phase,"heard":NULL_TIME,
+		"start":NULL_TIME,"cause":0,"shown":-INF,"s":phase,"heard":NULL_TIME,
 		"flight":clampf(a.distance_to(b)*.306+.75,2.87,5.1),
-		"offset":roundi(340.+1520.*vary(302+id*13)) if id>0 else 207,
-		"period":1910+roundi(1140.*vary(303+id*13)),
 		"count":3 if vary(304+id*13)>.55 else 2})
 
 func available(tree):
 	return !tree.get("cleared",false) and tree.view_pose.basis.x.length()>.23
 
+# Birds were here: for two to four minutes nobody scares up others.
+func calm(tick):frights=maxi(frights,tick+FRIGHT+roundi(FRIGHT*vary(tick%997)))
+
 func launch(row,cause):
 	var tick=g.tick_count
 	if tick-row.start<REST:return false
+	if cause!=0:
+		# Somebody scares them up now and then, not at every step, and never beside gulls.
+		if tick<frights or passing!=null:return false
 	if !available(row.source) or !available(row.end):return false
 	var count=0
 	for other in roosts:
@@ -202,6 +221,8 @@ func launch(row,cause):
 	if count>=FLUSH:return false
 	row.start=tick
 	row.cause=cause
+	calm(tick)
+	if cause!=0:due=maxf(due,tick*.025+90.)
 	row.a=perch(row.source)
 	row.b=perch(row.end)
 	return true
@@ -209,6 +230,7 @@ func launch(row,cause):
 func impact(p,name0):
 	if !STIRS.has(name0):return
 	var radius=STIRS[name0]
+	if g.fauna:g.fauna.impact(p,radius)
 	var closest=null
 	var best=radius*radius
 	for row in roosts:
@@ -220,11 +242,14 @@ func impact(p,name0):
 	if closest:launch(closest,2)
 	for route in bays:
 		if g.tick_count-route.start<SHY or p.distance_squared_to(route.p)>676.:continue
-		var t=fposmod(g.tick_count*.025+route.onset,route.period)
-		if t<=route.duration and seaway(route,t).distance_squared_to(p)<(radius+1.7)*(radius+1.7):
+		var t=g.tick_count*.025-route.begun
+		if t>=.0 and t<=route.duration and seaway(route,t).distance_squared_to(p)<(radius+1.7)*(radius+1.7):
 			route.start=g.tick_count
 
+func elsewhere()->bool:return g.fauna!=null and !g.fauna.flocks.is_empty()
+
 func step():
+	if elsewhere():return
 	var tick=g.tick_count
 	var army=g.combat.army if g.combat else null
 	if army:army.sync()
@@ -232,9 +257,6 @@ func step():
 	# queries, navigation work or random draws on the common path.
 	for row in roosts:
 		if tick-row.start<REST:continue
-		if posmod(tick-row.offset,row.period)==0:
-			launch(row,0)
-			continue
 		if (tick+row.id)%16!=0:continue
 		if army:
 			if army.walker(row.p,6.13,false):launch(row,1)
@@ -247,8 +269,8 @@ func step():
 	if tick%8!=0:return
 	for route in bays:
 		if tick-route.start<SHY:continue
-		var t=fposmod(tick*.025+route.onset,route.period)
-		if t>route.duration:continue
+		var t=tick*.025-route.begun
+		if t<.0 or t>route.duration:continue
 		var p=seaway(route,t)
 		if army:
 			if army.walker(p,6.76,true):route.start=tick
@@ -300,6 +322,10 @@ func restore(data={}):
 	for r in bays:
 		r.start=NULL_TIME
 		r.heard=-1
+		r.begun=-INF
+	passing=null
+	due=-1.
+	frights=0
 	for r in roosts:
 		r.start=NULL_TIME
 		r.heard=NULL_TIME
@@ -313,6 +339,7 @@ func restore(data={}):
 		row.cause=item[2]
 		row.a=item[3]
 		row.b=item[4]
+		if row.cause!=0:frights=maxi(frights,row.start+FRIGHT)
 	return true
 
 # Start offshore, curve past the beach, then climb out over open sea. The
@@ -322,7 +349,7 @@ func seaway(route,t):
 	var coast=cos(a)
 	var out=2.69+4.5*coast+.46*sin(3.*a+route.s*TAU)+10.6*pow(maxf(.0,coast),3.)
 	var along=(8.1+route.s*1.49)*sin(a)-.77*sin(2.*a)
-	return route.p+route.u*out+route.v*along
+	return route.p+route.u*out+route.v*along*route.bent*route.long
 
 func enter(group,slot,location,forward,bank,scale0,beat,effort,tuck,variety,visibility):
 	var delta:Vector3=location-eye
@@ -337,7 +364,9 @@ func enter(group,slot,location,forward,bank,scale0,beat,effort,tuck,variety,visi
 		opacity*=.23+.77*smoothstep(.03,1.27,off)
 	if raptor_weight>.001:
 		opacity*=1.-raptor_weight*(1.-smoothstep(6.25,43.,raptor.distance_squared_to(location)))
+	if !look_back:opacity*=smoothstep(NEAR,NEAR+2.5,delta.length())
 	if opacity<.012:return 0
+	if opacity>.25:spots.append(["gull" if group==gull else "parrot",location])
 	var up:Vector3=location.normalized()
 	var z:Vector3=forward.normalized()
 	var x=up.cross(z).normalized()
@@ -350,17 +379,17 @@ func enter(group,slot,location,forward,bank,scale0,beat,effort,tuck,variety,visi
 
 func coast_pass(route,clock):
 	var local=clock+route.onset
-	var age=fposmod(local,route.period)
-	if age>route.duration+1.1:return
-	var pass_id=floori(local/route.period)
+	var age=fposmod(local,route.period) if look_back else clock-route.begun
+	if age<.0 or age>route.duration+1.1+.6*route.many:return
+	var pass_id=floori(local/route.period) if look_back else floori(route.begun)
 	var jolt=clock-route.start*.025
 	var panic=.0
 	if !menu and jolt>=.0 and jolt<5.4:
 		panic=smoothstep(.0,.91,jolt)*(1.-smoothstep(1.13,5.4,jolt))
-	for j in route.count:
+	for j in route.count if look_back else route.many:
 		var t=age-j*(.422+route.s*.115)
 		if t<=.0 or t>=route.duration:continue
-		var m=(1. if j==1 else (-1. if j==2 else .0))
+		var m=[.0,1.,-1.,1.9,-1.9][j]
 		var seed0=route.s*TAU+2.331*j
 		var mid=seaway(route,t)
 		var behind=seaway(route,t-.13)
@@ -383,14 +412,14 @@ func coast_pass(route,clock):
 		var burst=fposmod(t+seed0*.27,6.21+route.s*2.08)
 		var strokes=smoothstep(.0,.3,burst)*(1.-smoothstep(.85,1.32,burst))
 		var effort=.022+.73*maxf(strokes,panic)
-		var alt=lift+panic*(1.71+.21*m)-.026*effort*sin(beat-.4)
+		var alt=lift+route.rise+panic*(1.71+.21*m)-.026*effort*sin(beat-.4)
 		var spot=frame.y*(w.R+alt)
 		var pitch=.113*cos(a)-.078*sin(t*1.66+seed0)+.036*strokes+panic*(.43-.13*jolt)
 		var forward=frame.x*dir.x+frame.z*dir.y+frame.y*pitch
 		var bank=turn+.046*sin(t*1.57+seed0)+breeze*.14+panic*.118
 		var visible=coastal*smoothstep(.0,1.37,t)*(1.-smoothstep(route.duration-1.49,route.duration,t))
 		if visible<=.01:continue
-		var size0=1.03+.09*sin(seed0*2.77)
+		var size0=(1.03+.09*sin(seed0*2.77))*route.big
 		var slot=gulls
 		var shown=enter(gull,slot,spot,forward,bank,size0,fposmod(beat,TAU),effort,.0,route.s,visible)
 		if shown==2:
@@ -457,6 +486,72 @@ func canopy(row,age):
 				song(w.coords(pos),false,row.id+row.start*WOOD)
 		if shown:parrots+=1
 
+# --- when they come ---------------------------------------------------------------
+
+func rests(a):due=before+luck.randf_range(a[0],a[1])
+
+# Is this way through the air good to look at: in the picture, and never near the lens?
+# `step` seconds from one point to the next, the last bird comes `tail` seconds after the first.
+func good(way:Array,step0:float,tail:float)->bool:
+	var seen=0
+	var middle=0
+	var size:Vector2=g.cam.get_viewport().get_visible_rect().size
+	for p in way:
+		if p.distance_to(eye)<NEAR+2.:return false
+		if !g.cam.is_position_in_frustum(p) or p.distance_to(eye)>60.:continue
+		seen+=int(p.distance_to(eye)<50.)
+		var at:Vector2=g.cam.unproject_position(p)/size-Vector2(.5,.5)
+		middle+=int(absf(at.x)<.23 and absf(at.y)<.23)
+	return seen*4>=way.size() and (middle==0 or middle*step0+tail<=4.5)
+
+func visit(clock):
+	if passing!=null:
+		if clock-passing.begun<=passing.duration+1.1+.6*passing.many:return
+		passing=null
+		rests(CALM)
+		if !menu:calm(g.tick_count)
+		return
+	if clock<due:return
+	due=clock+6. # nothing suits: look again soon
+	if range0>46. or roosts.any(func(r):return clock-r.start*.025<8. and !menu):return
+	var eyes=w.coords(eye-eye.normalized()*.01) if menu else g.centre
+	var far=900. if menu else 1000.
+	if luck.randf()<.38 and tropical>.3 or coastal<=.3:
+		if tropical<=.3:return
+		for row in shuffled(roosts):
+			if row.p.distance_squared_to(eyes)>far or !available(row.source) or !available(row.end):continue
+			if !good(range(9).map(func(k):return flush_point(row,k/8.,.0,row.s*TAU)),row.flight/8.,.0):continue
+			if menu:row.shown=clock
+			elif !launch(row,0):continue
+			rests(CALM)
+			return
+		return
+	for route in shuffled(bays):
+		if route.p.distance_squared_to(eyes)>far:continue
+		route.bent=1. if luck.randf()<.5 else -1.
+		route.long=luck.randf_range(.72,1.45)
+		route.rise=luck.randf_range(-.3,3.2)
+		route.many=[1,1,2,2,3,3,4,5][luck.randi()%8]
+		var way=[]
+		for k in range(1,33):
+			var p=seaway(route,route.duration*k/33.)
+			way.append(w.spot(p,maxf(3.4,w.altitude(p)+1.9)+route.rise))
+		if !good(way,route.duration/33.,.5*(route.many-1)):continue
+		route.big=luck.randf_range(.88,1.14)
+		route.begun=clock
+		route.start=NULL_TIME
+		passing=route
+		return
+
+func shuffled(list:Array)->Array:
+	var out=list.duplicate()
+	for i in range(out.size()-1,0,-1):
+		var j=luck.randi()%(i+1)
+		var o=out[i]
+		out[i]=out[j]
+		out[j]=o
+	return out
+
 func song(p,sea,token):
 	if g.booting or (g.archive and g.archive.restoring):return
 	if g.mixbus and g.mixbus.has_method("bird_pass"):g.mixbus.bird_pass(p,sea,token)
@@ -481,8 +576,32 @@ func render():
 	var storm=1.-smoothstep(.21,.89,climate.w)
 	coastal=lens*night*storm*(1.-.25*climate.z)
 	tropical=lens*night*storm*(1.-smoothstep(.14,.66,climate.z))
+	if !w.match_map.is_empty() and w.match_map.look!="tropic":tropical=.0
 	gulls=0
 	parrots=0
+	spots.clear()
+	# A scene after the battle keeps the gulls it was made with.
+	if look_back!=(g.cinema!=null and g.cinema.on_stage()):
+		look_back=!look_back
+		passing=null
+		for route in bays:
+			route.begun=-INF
+			route.bent=1.
+			route.long=1.
+			route.rise=.0
+			route.big=1.
+	if ambient<before or ambient>before+20.:
+		passing=null
+		for route in bays:route.begun=-INF
+		for row in roosts:row.shown=-INF
+		before=ambient
+		rests([8.,24.] if menu else FIRST)
+	before=ambient
+	if elsewhere():
+		if gull.visible_instance_count:gull.visible_instance_count=0
+		if parrot.visible_instance_count:parrot.visible_instance_count=0
+		return
+	if !look_back and (menu or g.state=="play"):visit(ambient)
 	if coastal>.012:
 		for route in bays:
 			if w.up(route.p).dot(eye)<w.R-17.:continue
@@ -491,9 +610,7 @@ func render():
 		for row in roosts:
 			if menu:
 				if !available(row.source) or !available(row.end):continue
-				var offset=1.32 if row.id==0 else .025*row.offset
-				var age=fposmod(ambient-offset,row.period*.025)
-				canopy(row,age)
+				canopy(row,ambient-row.shown)
 			else:
 				canopy(row,ambient-row.start*.025)
 	if gull.visible_instance_count!=gulls:gull.visible_instance_count=gulls

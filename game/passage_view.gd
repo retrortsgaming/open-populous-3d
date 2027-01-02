@@ -4,11 +4,11 @@ extends Node3D
 # function of the simulation clock, so a loaded match shows the same moment.
 const RETURN=14.
 const TAIL=15
-const HEARTS=[Color("6fbcff"),Color("ff6a3c")]
+const HEARTS=[Color("6fbcff"),Color("ff6a3c"),Color("5fe08a"),Color("ffc94f")]
 var g
 var w
 var o
-var parts=[{},{}]
+var parts=[{},{},{},{}]
 var vows
 
 func _init(game,owner_ref,vigil_view):
@@ -22,7 +22,7 @@ func reset():
 	for v in parts:
 		for key in v:
 			if v[key] is Node and is_instance_valid(v[key]):v[key].queue_free()
-	parts=[{},{}]
+	parts=[{},{},{},{}]
 
 func _build(side,row):
 	var v={}
@@ -34,7 +34,7 @@ func _build(side,row):
 	v.lamp=g.fx.radiance(v.root,tone,7.,.0,.0,1.2)
 	v.tail=[]
 	for i in TAIL:v.tail.append(g.fx.flame(v.root,tone.lerp(Color("fff1cf"),.35),1.,1.,.0))
-	v.took=g.fx.flame(v.root,HEARTS[1-side],1.3,1.3,.0)
+	v.took=g.fx.flame(v.root,HEARTS[1-side if side<2 else 0],1.3,1.3,.0)
 	v.ring=g.marks.create(self,3.4,1)
 	v.ring.material_override=vows.ring_mat
 	v.ring.position=w.spot(row.home)
@@ -89,7 +89,7 @@ func path(row,t):
 
 func render(_dt):
 	var now=g.tick_count*.025+(minf(.025,g.step_bank) if g.state=="play" else .0)
-	for side in 2:
+	for side in o.passage.rows.size():
 		var row=o.passage.rows[side]
 		if row.is_empty():
 			if !parts[side].is_empty():
@@ -133,10 +133,10 @@ func render(_dt):
 				var k=(t-1.2)/4.2
 				k=k*k*(3.-2.*k)
 				var a=w.up(row.p)
-				var b=w.up(g.RED if !side else g.BASE)
+				var b=w.up((g.RED if !side else g.BASE) if !g.shared else g.world.homes[(side+1)%g.tribes.n])
 				v.took.position=a.slerp(b,k)*(w.R+1.6+4.6*sin(PI*k))
 				v.took.scale=Vector3.ONE*(1.3+.25*sin(t*11.))
-				var r=HEARTS[1-side].srgb_to_linear()
+				var r=HEARTS[1-side if side<2 else 0].srgb_to_linear()
 				v.took.set_instance_shader_parameter("glaze",Vector4(r.r,r.g,r.b,.9*smoothstep(.0,.12,k)*(1.-smoothstep(.93,1.,k))))
 		var near=clampf((t-5.)/9.,.0,1.) if back<.0 else 1.
 		var leave=1. if back<.0 else 1.-smoothstep(.7,1.7,back)
@@ -154,6 +154,7 @@ func render(_dt):
 			if hero:hero.model.scale=Vector3.ONE*.46*(.06+.94*smoothstep(.0,.62,back))
 
 func _hero(side):
+	if g.shared:return g.tribes.list[side].leader if g.tribes.list[side].respawn<=.0 else null
 	if !side:return g.leader if g.leader and g.leader.hp>.0 else null
 	return g.by_id(g.tide.rival.s.hero) if g.tide and g.tide.rival else (g.twin.hero if g.get("twin") else null)
 

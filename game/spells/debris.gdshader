@@ -3,8 +3,10 @@ shader_type spatial;
 //   MODEL_MATRIX[0] velocity   [1] sizes   [2] landing second, drag, spin   [3] start point
 //   INSTANCE_CUSTOM birth, life, seed, kind    COLOR tint, a = heat seconds
 // kind 0 thrown stone/clod, 1 leaf or petal, 2 straight flight that ends on landing (meteor),
+//      4 carried round by a whirlwind
 //      3 riser: comes out of the soil at the start point, [0] is its final offset, tilts, sinks at the end
 render_mode cull_back, skip_vertex_transform, diffuse_burley, specular_schlick_ggx;
+#include "res://land_air.gdshaderinc"
 uniform float clock;
 uniform vec3 wind;
 varying vec3 paint;
@@ -65,6 +67,15 @@ void vertex(){
 		turn+=law.z*f;
 		axis=normalize(axis+up*sin(f*3.+seed*9.)*.5);
 		grow=smoothstep(0.,.1,age)*(1.-smoothstep(life-1.2,life,age));
+	}else if(kind>3.5){
+		// Caught in the whirlwind: [0] is radius, turn and climb, law.x the widening.
+		vec3 east=normalize(cross(vec3(0.,1.,.001),up));
+		vec3 south=cross(up,east);
+		float way=seed*44.+vel.y*age;
+		at+=(east*cos(way)+south*sin(way))*(vel.x+law.x*age*age)+up*(vel.z*age*(1.-.18*age));
+		turn+=law.z*age;
+		grow=smoothstep(0.,.15,age)*(1.-smoothstep(life-.5,life,age));
+		glossy=0.;
 	}else if(kind<2.5){
 		alive=age>=0. && age<law.x;
 		at+=vel*age;
@@ -89,7 +100,7 @@ void vertex(){
 		vec3 east=normalize(cross(vec3(0.,1.,.001),up));
 		mat3 base=mat3(east,up,cross(east,up));
 		mat3 pose=spin(axis,turn);
-		if(kind>2.5)pose=pose*base*spin(vec3(0.,1.,0.),seed*40.);
+		if(kind>2.5 && kind<3.5)pose=pose*base*spin(vec3(0.,1.,0.),seed*40.);
 		vec3 s=size*grow;
 		vec3 v=pose*(VERTEX*s);
 		vec3 n=pose*normalize(NORMAL/max(size,vec3(.001)));
@@ -110,4 +121,5 @@ void fragment(){
 	float ember=heat*heat*smoothstep(.25,.95,cut+.4*heat);
 	EMISSION=mix(vec3(1.7,.13,.008),vec3(4.2,1.5,.2),ember)*heat*(.22+ember);
 	if(glossy>.5 && glossy<1.5)BACKLIGHT=paint*.55;
+	EMISSION+=land_air(VERTEX,VIEW,VIEW_MATRIX);
 }

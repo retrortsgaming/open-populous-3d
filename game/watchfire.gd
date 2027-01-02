@@ -30,7 +30,7 @@ func _init(game):
 	w=g.world
 
 func available(u):
-	return !u.team and u.role!="echo" and !u.transport and !u.get("egress") and g.combat.usable(u) and u.stun<=.0 and !(u.hero and g.incantation and g.incantation.active())
+	return u.team==g.row and u.role!="echo" and !u.transport and !u.get("egress") and g.combat.usable(u) and u.stun<=.0 and !(u.hero and g.incantation and g.incantation.active())
 
 func anchor(p):
 	for at in circles:
@@ -286,7 +286,7 @@ func hold_ground(u):
 	if offset.length_squared()<=give*give:return
 	if before.distance_squared_to(u.p)>.0225 or !w.passable(before):return
 	for actor in g.units:
-		if actor.team!=u.team and !actor.ship and !actor.garrison and before.distance_squared_to(actor.p)<.49:return
+		if g.tribes.is_enemy(actor.team,u.team) and !actor.ship and !actor.garrison and before.distance_squared_to(actor.p)<.49:return
 	var limit=seat+offset.normalized()*give
 	if w.passable(limit):u.p=limit
 

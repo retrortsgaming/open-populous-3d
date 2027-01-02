@@ -134,8 +134,8 @@ func calls():
 func progress():return "Raid %d / %d"%[s().wave,int(task().n)] if s().wave else "They're coming"
 func ratio():return float(maxi(0,s().wave-int(!s().foes.is_empty())))/int(task().n)
 func hint():
-	if s().wave==0:return "Stand near the doors. Echo on an empty beach will draw the first boat away from the houses."
-	if s().wave==1 and frozen() and told():return "They'll come over the ice. Undertow opens it. Miasma on it slows them down."
+	if s().wave==0:return "Stand near the doors. A Decoy on an empty beach will draw the first boat away from the houses."
+	if s().wave==1 and frozen() and told():return "They'll come over the ice. Undertow opens it. Poison Cloud on it slows them down."
 	if s().wave==2 and frozen() and !s().foes.is_empty():return "They're on the ice. Undertow opens it under their feet."
 	if s().wave==3 and aux("both")==1 and s().clock-aux("landed")<14*HZ:return "They're coming from both sides. Rally at the doors."
 	return ""

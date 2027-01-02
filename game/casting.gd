@@ -11,6 +11,7 @@ var goal=Vector2.ZERO
 var revision=-1
 var recoveries=0
 var expires=0
+var craft=0 # she is aboard: this balloon or boat goes into range
 const MAX_WALK=43.
 const HILL=.17
 func _init(game):
@@ -40,6 +41,7 @@ func clear(halt=true):
 	recoveries=0
 	revision=-1
 	expires=0
+	craft=0
 func abort(message="Cast cancelled."):
 	if id=="" or !g.leader:return
 	clear()
@@ -70,9 +72,11 @@ func route_to(name,p):
 			if point.distance_to(p)<=reach(point,name)-.39:return point
 	return best
 func move_to_mark(name,p):
+	var u=g.leader
+	craft=u.ship
+	if craft:return sail_to_mark(name,p)
 	var dest=route_to(name,p)
 	if dest==null:return false
-	var u=g.leader
 	var path=w.path(u.p,dest)
 	if path.is_empty():return false
 	g.waypoints.cancel(u)
@@ -87,9 +91,34 @@ func move_to_mark(name,p):
 	goal=dest
 	revision=w.revision
 	return true
+# The craft goes along the line to the target until the spell reaches it.
+func sail_to_mark(name,p):
+	var c=g.fleet.get_craft(craft)
+	if !c or !g.fleet.afloat(c):return false
+	var span=g.A.ACTIONS[name].range
+	var back=(c.p-p).normalized() if c.p.distance_squared_to(p)>.01 else Vector2.RIGHT
+	for turn in ([.0,.5,-.5] if c.air else [.0,.35,-.35,.75,-.75,1.2,-1.2,1.8,-1.8]):
+		for part in [.84,.6,.36]:
+			var q=p+back.rotated(turn)*span*part
+			if !c.air and w.altitude(q)>=-.05:continue
+			var answer=g.fleet.route_preview(c,q,false,"hover")
+			if answer.error!="" or answer.destination==null or answer.destination.distance_to(p)>span-.1:continue
+			var b=g.fleet.passage.boat(c)
+			if b and b.returning:g.fleet.passage.stop(c)
+			c.erase("legs")
+			c.mark=null
+			if !g.fleet.navigate(c,q,false,"hover"):continue
+			goal=heading(c)
+			revision=w.revision
+			return true
+	return false
+func heading(c):
+	var to=c.queued if c.queued!=null else c.target
+	return to if to!=null else Vector2.INF
 func begin(name,p):
 	if !move_to_mark(name,p):
-		g.reject("No path into casting range. Try a crossing or a boat.")
+		g.reject("No path into casting range. Try a crossing or a boat." if !craft else "No way into casting range from here.")
+		craft=0
 		return
 	g.armed=""
 	id=name
@@ -98,20 +127,27 @@ func begin(name,p):
 	recoveries=0
 	expires=g.tick_count+2200
 	g.mixbus.fx("click",.23)
-	g.inform(g.A.ACTIONS[name].title+"    /    Too far away. Your navigator walks there first    /    Esc to cancel",3.2)
+	g.inform(g.A.ACTIONS[name].title+"    /    Too far away. Your "+("navigator walks there" if !craft else g.fleet.noun(craft)+" goes closer")+" first    /    Esc to cancel",3.2)
 func step():
 	if id=="":return
 	var u=g.by_id(caster)
-	if !u or u!=g.leader or u.hp<=.0 or u.ship or u.transport or u.drown>.0 or u.ragdoll:
+	if !u or u!=g.leader or u.hp<=.0 or u.ship!=craft or u.transport or u.drown>.0 or u.ragdoll:
 		clear()
 		return
-	if !u.goal.is_equal_approx(goal):
+	var c=g.fleet.get_craft(craft) if craft else null
+	if craft:
+		# Another order for the craft is the end of it.
+		var to=heading(c) if c else Vector2.INF
+		if !c or c.get("mark") is Array or to!=Vector2.INF and !to.is_equal_approx(goal):
+			clear(false)
+			return
+	elif !u.goal.is_equal_approx(goal):
 		clear(false)
 		return
 	if g.tick_count>=expires:
 		abort("Spell cancelled. No safe approach.")
 		return
-	if u.stun>.0 or u.air>.0 or u.debark>.0:return
+	if u.stun>.0 or u.air>.0 or u.debark>.0 or craft and u.ride<1.:return
 	if !distant(id,target):
 		var action=id
 		var point=target
@@ -122,7 +158,7 @@ func step():
 			return
 		g.apply_cast(action,point)
 		return
-	if revision!=w.revision or u.index>=u.route.size():
+	if (heading(c)==Vector2.INF) if craft else (revision!=w.revision or u.index>=u.route.size()):
 		if !w.edits.is_empty():return
 		recoveries+=1
 		if recoveries>3 or !move_to_mark(id,target):abort("Terrain changed. No path into range.")
@@ -138,4 +174,5 @@ func restore(data):
 	goal=data.goal
 	expires=data.expires
 	recoveries=data.tries
+	craft=g.by_id(caster).ship
 	revision=-1 if data.replan else w.revision

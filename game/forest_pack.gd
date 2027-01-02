@@ -18,8 +18,49 @@ const BODY=.19          # a wolf and the middle of a person
 const STAND=.54         # where it stops before the one it hunts
 const SIDE=1.3          # radians between two that hunt the same one
 const SEEK=3.65
-const LEASH=5.8
-const MODES=["idle","walk","alert","chase","bite","return","fall"]
+const LEASH=8.5
+const GIVE_UP=7.6       # metres it runs after somebody before it lets go
+# A pack hunts one together. It closes in on all sides, then goes in, two at a
+# time, pulls its prey down and stays on it until it is over. Guests of a story
+# and the Navigator are bitten but never pulled down.
+const RING=1.42         # how far from its prey it circles
+const CIRCLE=84         # ticks a ring takes at most to close
+const RUSH=2.5          # metres a second behind somebody who walks away
+const LUNGE=2.9         # metres a second in a leap
+const PACK_REST=40      # ticks between two bites of a wolf that is not alone
+const DOWN_STAND=.42    # it stands closer to one who lies there
+const DOWN_REACH=.86
+const TEETH={"guardian":6.,"navigator":5.}
+const TOOTH=7.          # for everybody else
+const TEAR=6.           # and for one on the ground
+const FALLS=.56         # share of health at which two pull somebody down
+const FALLS_ALONE=.4    # at which one manages it
+const FALLS_FIGHTER=.3  # and at which a fighter goes down, for a pack only
+const MEAL=124          # ticks over the fallen one
+const DRAG=.55          # metres it drags the body
+const FIRE=5.5          # no wolf comes closer to a burning fire
+const PEACE=240*HZ      # nobody is attacked in the first four minutes of a match
+# While snow lies there are more of them, and now and then a pack goes hunting:
+# never in the first four minutes, and only after people out in the open.
+const COLD_LIVE=8       # living in the wood at once, instead of four
+const COLD_LAST=60      # and so many in one match at most
+const COLD_WAKE=35*HZ
+const HUNT_WAIT=PEACE
+const HUNT_REST=200*HZ
+const HUNT_LOOK=5*HZ     # nobody worth it out there: look again then
+const STUCK=7*HZ         # a pack that comes no nearer for so long takes somebody else
+const LONELY=3.5         # worth(): unarmed and nearly alone, what a pack looks for first
+const EASY=7.            # and the most it sets out for
+const FRIGHT=5.2         # metres from a bite at which workers drop their work and run
+const PANIC=64           # ticks nobody can call them back
+const CALM=130           # the longest a wolf stays calm, for the check of a save
+const HUNT_AGAIN=40*HZ   # after a try at which nobody was bitten
+const ARROW=1.35        # an arrow goes deep
+const SHY=104            # ticks an arrow keeps it off
+const PATIENCE=9*HZ      # how long it waits for somebody to come out again
+const HUNT_TIME=55*HZ
+const MOST=12
+const MODES=["idle","walk","alert","chase","bite","return","fall","feed"]
 const EMPTY=[]
 const TILE=8.
 const GROVE=4.5
@@ -36,6 +77,10 @@ var mask=0
 var trees=[]
 var woods={}
 var zones={}
+var refuges={}           # the smaller ground a hunting pack still stays away from
+var posts={}             # where the free settlers of a camp stood at first
+var peace=PEACE
+var warned=-9999         # tick of the last word about teeth, for the player only
 var lanes=[]
 var stamp=[]
 # Mission 4 sets these from its own saved facts. Bold animals come out of
@@ -43,15 +88,21 @@ var stamp=[]
 var bold=false
 var jaws=null           # where the teeth close while a bite lands, for its sparks
 var embers=[]
+# The pack that hunts: who, whom, until when, and how many hunts there were.
+var hunt={}
+var passed=true          # a wood was left out because it was in the picture
+var fair=null            # the packs of a shared match, the same for every tribe
 
 func _init(game,visible=true):
 	g=game
 	land=g.world
 	enabled=g.stage_index not in [0,1]
 	wake=g.tick_count+WAIT
+	hunt=_quiet()
 	# Index once while the map is loading. Do not scan the whole wood on
 	# the first tick of an encounter.
 	if enabled:index_trees()
+	if g.shared:fair=preload("res://net/shared_wolves.gd").new(self)
 	if enabled and visible and DisplayServer.get_name()!="headless":
 		art=preload("res://grey_wolf.gd").new(g)
 		art.warm()
@@ -78,7 +129,11 @@ func voice(a,kind):
 
 # A building protects a border around its footprint from the frame's
 # first tick. Recruited settlers still leave a permanent safe campsite.
-func protect(p,r):
+func protect(p,r,near=0.):
+	_guard(zones,p,r)
+	if near>.0:_guard(refuges,p,near)
+
+func _guard(zones,p,r):
 	var lo=Vector2i(((p-Vector2.ONE*r)/TILE).floor())
 	var hi=Vector2i(((p+Vector2.ONE*r)/TILE).floor())
 	for x in range(lo.x,hi.x+1):
@@ -90,32 +145,42 @@ func protect(p,r):
 func refresh():
 	var size0=g.village.next_site if g.village else 0
 	var tower_id=g.combat.watch.next_id if g.combat else 0
-	if (!stamp.is_empty() and stamp[0]==land.revision and stamp[1]==land.occupied.size()
-		and stamp[2]==g.outposts.next and stamp[3]==g.outposts.broken and stamp[4]==size0
-		and stamp[5]==tower_id and stamp[6]==g.climate.towers.size() and stamp[7]==g.omens.settlers.size()):return
-	stamp=[land.revision,land.occupied.size(),g.outposts.next,g.outposts.broken,size0,tower_id,g.climate.towers.size(),g.omens.settlers.size()]
+	if (!stamp.is_empty() and stamp[0]==g.tick_count/HZ and stamp[1]==land.revision and stamp[2]==land.occupied.size()
+		and stamp[3]==g.outposts.next and stamp[4]==g.outposts.broken and stamp[5]==size0
+		and stamp[6]==tower_id and stamp[7]==g.climate.towers.size() and stamp[8]==g.omens.settlers.size()):return
+	stamp=[g.tick_count/HZ,land.revision,land.occupied.size(),g.outposts.next,g.outposts.broken,size0,tower_id,g.climate.towers.size(),g.omens.settlers.size()]
 	zones.clear()
+	refuges.clear()
 	lanes.clear()
-	for home in [g.BASE,g.RED]:
-		protect(home,12.)
+	for home in land.homes:
+		protect(home,12.,5.2)
 		for gate in g.gates:lanes.append([home,gate.p])
-	for gate in g.gates:protect(gate.p,7.5)
+	for gate in g.gates:protect(gate.p,7.5,7.5 if g.mission else 0.)
 	for p in g.active_crossings:protect(p,6.)
-	lanes.append([g.GATES[0],g.GATES[1]])
-	if g.expedition:
+	if land.match_map.is_empty():lanes.append([g.GATES[0],g.GATES[1]])
+	else:
+		for i in g.gates.size():
+			for j in i:lanes.append([g.gates[j].p,g.gates[i].p])
+	if g.expedition and land.match_map.is_empty():
 		for gate in g.GATES:lanes.append([gate,land.CROWN])
 		lanes.append([land.CROWN,land.REACH])
-	protect(land.VENT,6.)
+	protect(land.VENT,6.,6.)
 	for guest in g.omens.settlers:
-		if guest.state in ["free","joined"]:protect(guest.p,7.5 if bold or guest.state=="joined" else 3.6)
+		# The camp is safe, not the one who has left it.
+		if guest.state=="free" and !posts.has(guest.id):posts[guest.id]=guest.p
+		if guest.state in ["free","joined"]:protect(guest.p if guest.state=="joined" else posts[guest.id],7.5 if bold or guest.state=="joined" else 3.6,3.6)
 	for foot in land.occupied:protect(foot[0],5.5+foot[1])
 	for r in g.outposts.records:
-		if r.alive:protect(r.p,5.5+r.scale)
+		if r.alive:protect(r.p,5.5+r.scale,2.+r.scale)
 	for tower in g.climate.towers:
-		if tower.hp>0.:protect(tower.p,6.6)
+		if tower.hp>0.:protect(tower.p,6.6,6.6)
 	if g.village:
 		for site in g.village.sites:
-			if site.state!="ruin":protect(site.p,5.5+site.r)
+			# A house is a refuge once it stands. Whoever still builds it is out in the open.
+			if site.state!="ruin":protect(site.p,5.5+site.r,.0 if site.state=="building" else (6.6 if site.kind=="lookout" else .7+site.r))
+	if g.council:
+		for z in g.council.circles.values():
+			if z.lit>=0:protect(z.p,FIRE,FIRE)
 
 func safe(p):
 	refresh()
@@ -127,6 +192,18 @@ func protected_at(p):
 			if p.distance_squared_to(Vector2(e.x,e.y))<e.z*e.z:return true
 		return false
 	for area in zones.get(Vector2i((p/TILE).floor()),EMPTY):
+		if p.distance_squared_to(Vector2(area.x,area.y))<=area.z:return true
+	return false
+
+# Where this wolf does not go. One that hunts comes much closer to the houses, but
+# not to a fire, a lookout or a hearth.
+func off_limits(a,p):
+	if bold or !(hunts(a) or a.get("out",false)):return protected_at(p)
+	return sheltered(p)
+
+func sheltered(p):
+	if bold:return protected_at(p)
+	for area in refuges.get(Vector2i((p/TILE).floor()),EMPTY):
 		if p.distance_squared_to(Vector2(area.x,area.y))<=area.z:return true
 	return false
 
@@ -219,53 +296,294 @@ func connected(a,b):
 		prev=current
 	return true
 
+# A straight way to somebody who stands at p. The last half metre does not count: a
+# woodcutter leans at a trunk and a builder at a wall, and neither keeps teeth away.
+func gets_to(from,p)->bool:
+	return from.distance_squared_to(p)<.3 or connected(from,p.move_toward(from,.5))
+
 func open_ground(p):
 	return !protected_at(p) and land.passable(p) and land.altitude(p)>.38 and !in_lane(p,5.2) and !trunk(p)
 
-func den_at(o):
+# One bit for the land of every tribe that has a den.
+func full()->int:return (1<<g.tribes.n)-1
+
+func den_at(o,cold=false):
 	if !standing(o):return false
 	var axis=Vector2.from_angle(o.spin)
 	var p=o.p+axis*.91
 	var side=1 if p.distance_squared_to(g.BASE)<p.distance_squared_to(g.RED) else 2
-	if (mask&side) or !open_ground(p):return false
+	if g.shared:side=1<<g.tribes.nearest(p)
+	if (!cold and mask&side) or !open_ground(p):return false
 	# In sight of a camp of settlers perhaps, never in the middle of it.
 	for guest in g.omens.settlers:
 		if guest.state=="free" and guest.p.distance_squared_to(p)<5.2*5.2:return false
 	var mate=p+axis.orthogonal()*1.08
 	if !open_ground(mate) or protected_at(p.lerp(mate,.5)) or !connected(p,mate) or !timber(p,3):return false
 	for a in wolves:
-		if a.den.distance_squared_to(p)<22.*22.:return false
+		if a.den.distance_squared_to(p)<(13.*13. if cold else 22.*22.):return false
 	for u in g.units:
 		if u.hp>0. and u.p.distance_squared_to(p)<9.*9.:return false
 	# A retreat needs an open stretch of the same bank.
 	if !connected(p,p+axis*1.35) or !connected(p,p-axis.orthogonal()*1.35):return false
 	mask|=side
-	spawn(p,p,0)
-	spawn(mate,p,1)
+	spawn(p,p,0,cold)
+	spawn(mate,p,1,cold)
 	return true
 
 func settle():
 	if bold:return
-	if mask==3 or g.tick_count<wake:return
+	if mask==full() or g.tick_count<wake:return
 	if trees.is_empty() or cursor>=trees.size():
-		mask=3
+		# Woods that were in the picture get another turn.
+		if passed and !trees.is_empty():
+			passed=false
+			cursor=0
+			wake=g.tick_count+HZ
+		else:mask=full()
 		return
 	# Bound the search. One pair at most in each half of a world,
 	# separated in space and time. A dead animal is never replaced.
 	for i in 4:
 		if cursor>=trees.size():break
 		var n=posmod(g.map_seed*41+cursor,trees.size())
-		# Not while the player looks at that very wood.
-		if g.porter and g.porter.seen(land.props[trees[n]].p,2.5):
-			wake=g.tick_count+HZ
-			break
 		cursor+=1
+		# Not while the player looks at that very wood: try the next one. It used
+		# to wait for this one, and a player who stayed there never met a wolf.
+		if g.porter and g.porter.seen(land.props[trees[n]].p,2.5):
+			passed=true
+			continue
 		if den_at(land.props[trees[n]]):
-			wake=g.tick_count+135*HZ
+			wake=g.tick_count+(COLD_WAKE if snowy() else 135*HZ)
 			break
 
-func spawn(p,den,slot):
-	if !enabled or next_id>(60 if bold else 4) or wolves.size()>3 or safe(p) or !dry(p):return null
+# Snow on the ground by the match clock, not by what the camera shows.
+func snowy()->bool:
+	return g.climate.law(g.elapsed,!g.shared)[2]>=.5
+
+func living()->int:
+	var n=0
+	for a in wolves:n+=int(a.hp>.0 and !a.leaving)
+	return n
+
+# Once a second while snow lies. The two pairs of every map come first.
+func winter():
+	if mask==full() and g.tick_count>=wake and !trees.is_empty() and living()<=COLD_LIVE-2 and next_id<COLD_LAST:
+		for i in 6:
+			cursor=(cursor+1)%trees.size()
+			var o=land.props[trees[posmod(g.map_seed*41+cursor,trees.size())]]
+			if g.porter and g.porter.seen(o.p,2.5):continue
+			if den_at(o,true):
+				wake=g.tick_count+COLD_WAKE
+				break
+	if hunt.ids.is_empty() and g.tick_count>=hunt.next:set_out()
+
+func _quiet():return {"next":g.tick_count+HUNT_WAIT,"ids":[],"prey":0,"until":0,"n":0}
+
+# The sides take turns, ours first. The Navigator, guests of a story and
+# whoever stands near a house, a fire, a gate or a tower are left alone.
+func game_for(side,most=12.):
+	var list=[]
+	for u in g.units:
+		if u.team==side and !u.hero and !u.get("mustered",false) and eligible(u) and !u.ragdoll and dry(u.p) and !sheltered(u.p):
+			if worth(u,most)<most:list.append(u)
+	return list
+
+# How little a pack wants somebody: the unarmed and the lonely first, nobody in the
+# middle of fighters.
+const TASTE={"hand":.0,"mender":3.,"turncoat":3.,"slinger":4.,"guardian":6.,"mage":6.}
+# `most`: enough to know that it costs more than that.
+func worth(u,most=INF)->float:
+	var cost=TASTE.get(u.role,5.)
+	if u.role=="hand" and u.get("task","") in ["wood","build","repair","return"]:cost-=1.5
+	crowd()
+	var key=Vector2i((u.p/4.).floor())
+	for x in range(key.x-1,key.x+2):
+		for y in range(key.y-1,key.y+2):
+			for o in near_by.get(Vector2i(x,y),EMPTY):
+				if o==u or o.hp<=.0 or !g.tribes.is_ally(o.team,u.team) or o.p.distance_squared_to(u.p)>16.:continue
+				cost+=3.5 if o.role in ["guardian","slinger","navigator","mage"] else .8
+				if cost>=most:return cost
+	return cost
+
+# Everybody by squares of four metres, made once in a tick that asks for it. Four
+# hundred people are not measured against four hundred.
+var near_by={}
+var near_tick=-1
+func crowd():
+	if near_tick==g.tick_count:return
+	near_tick=g.tick_count
+	near_by.clear()
+	for o in g.units:
+		if o.hp<=.0:continue
+		var key=Vector2i((o.p/4.).floor())
+		if !near_by.has(key):near_by[key]=[]
+		near_by[key].append(o)
+
+func set_out():
+	refresh()
+	if g.mission and (g.mission.truce() or !g.mission.state.get("caravan",EMPTY).is_empty()):return
+	var list=[]
+	# Somebody unarmed and alone, on either side. Only without one a lone fighter.
+	for most in [LONELY,EASY]:
+		for k in g.tribes.n:
+			list=game_for((hunt.n+k)%g.tribes.n,most)
+			if !list.is_empty():break
+		if !list.is_empty():break
+	hunt.next=g.tick_count+HUNT_LOOK
+	if list.is_empty():return
+	# One of the four it would like best.
+	var cost={}
+	for v in list:cost[v.id]=worth(v)
+	list.sort_custom(func(a,b):return cost[a.id]<cost[b.id] or cost[a.id]==cost[b.id] and a.id<b.id)
+	var u=list[posmod(g.map_seed+g.tick_count/HZ,mini(4,list.size()))]
+	var looks=0
+	var size0=4
+	if living()+size0>MOST or next_id+size0>COLD_LAST:return
+	for k in 24:
+		var p=u.p+Vector2.from_angle(TAU*posmod(k*7+hunt.n*5+g.tick_count/HUNT_LOOK*3,24)/24.)*(13.+2.5*(k%4))
+		if !dry(p) or protected_at(p) or trunk(p) or !timber(p,2) or !land.reachable(p,u.p):continue
+		if g.porter and g.porter.seen(p,2.):continue
+		looks+=1
+		if looks>5:return
+		if !clear_way(p,u.p):continue
+		var ids=[]
+		var first=next_id
+		for i in 9:
+			if ids.size()>=size0:break
+			var q=p+(Vector2.from_angle(i*TAU/8.)*1.1 if i else Vector2.ZERO)
+			if trunk(q) or !dry(q) or !connected(p,q):continue
+			var a=spawn(q,p,ids.size()%2,true)
+			if a:ids.append(a.id)
+		if ids.size()<3:
+			for a in wolves.filter(func(b):return b.id in ids):wolves.erase(a)
+			next_id=first # a place too small costs the winter no wolves
+			continue
+		hunt={"next":g.tick_count+HUNT_REST,"ids":ids,"prey":u.id,"until":g.tick_count+HUNT_TIME,"n":hunt.n+1}
+		voice(get_id(ids[0]),"warn")
+		herald(get_id(ids[0]),u)
+		return
+
+# A way a pack can really go: not past a fire or through a village, and no long way round.
+func clear_way(from,to)->bool:
+	var way=land.path(from,to)
+	if way.is_empty():return false
+	var l=.0
+	var most=from.distance_to(to)*1.6+5.
+	var last=from
+	for q in way:
+		var d=last.distance_to(q)
+		l+=d
+		if l>most:return false
+		for i in range(1,ceili(d)+1):
+			if sheltered(last.lerp(q,float(i)/ceili(d))):return false
+		last=q
+	return true
+
+# A howl from the wood before anybody is bitten, and a word to the one it concerns.
+func herald(a,u):
+	if !g.tribes.here(u.team):return
+	if g.mixbus and g.mixbus.has_method("wolf"):g.mixbus.wolf(a.p,a.id,"call",true)
+	g.tribes.tell(u.team,"Wolves are hunting your people.   /   Click to look",5.,u.p)
+
+func cry(u):
+	if u.has("camp") or !g.tribes.here(u.team) or g.tick_count-warned<25*HZ or bold:return
+	warned=g.tick_count
+	g.tribes.tell(u.team,"Wolves attack your people.   /   Click to look",6.,u.p)
+
+func hunts(a)->bool:return a.id in hunt.ids
+
+# The den of a hunting wolf walks along with it, a few steps ahead. All the
+# rest, the warning, the bite and the fear of houses, is as in the wood.
+func track():
+	if g.tick_count%20:return
+	if !g.by_id(hunt.prey) and wolves.any(func(a):return a.mode=="feed" and hunts(a) and a.hp>.0):return
+	var u=g.by_id(hunt.prey)
+	var pack=wolves.filter(func(a):return hunts(a) and a.hp>.0 and !a.leaving)
+	if !pack.is_empty() and !bold and g.tick_count<hunt.until:
+		# Gone into a house or behind a fire: there are others. With nobody about they
+		# wait a little at the edge of the wood.
+		if !eligible(u) or sheltered(u.p):
+			var v=fair.turn_to(pack) if fair else turn(pack)
+			if v:
+				u=v
+				hunt.prey=v.id
+			elif pack[0].get("wait",0)<PATIENCE:
+				pack[0].wait=pack[0].get("wait",0)+20
+				return
+		else:pack[0].wait=0
+	if pack.is_empty() or !eligible(u) or bold or g.tick_count>=hunt.until or sheltered(u.p):
+		if fair:
+			fair.call_off(pack)
+			return
+		# Nobody was bitten: that was no hunt, the next try comes soon.
+		if !pack.is_empty() and !pack.any(func(a):return a.get("bit",0)>0 or a.get("fed",0)>0):hunt.next=mini(hunt.next,g.tick_count+HUNT_AGAIN)
+		for a in pack:
+			if (a.target or a.mode=="feed") and g.tick_count<hunt.until+200:continue
+			retreat(a)
+			a.leaving=true
+		if pack.all(func(a):return a.leaving):hunt.ids=[]
+		return
+	if stuck(pack,u):
+		var v=fair.turn_to(pack,u) if fair else turn(pack,u)
+		if v:
+			hunt.prey=v.id
+			u=v
+		else:
+			hunt.until=g.tick_count
+			return
+	# They arrive together: whoever is far ahead of the others only trots.
+	var last=.0
+	for a in pack:last=maxf(last,a.p.distance_to(u.p))
+	for a in pack:
+		var d=a.p.distance_to(u.p)
+		a.pace=140 if d<last-3.2 else (240 if d>5. else 184)
+		if a.target:
+			if !sheltered(a.p):a.den=a.p
+			continue
+		if a.calm>60 or a.get("toss",0)>0 or a.mode=="feed":continue
+		if d<SEEK*.9 and gets_to(a.p,u.p) or d<6. and a.get("eager",0)<27 and !gathered(a):
+			a.den=a.p
+			a.calm=0
+			a.look=0
+			rest(a)
+			continue
+		if lead(a,u.p):a.calm=0
+
+# None of them has come nearer to its prey for a while, and none is at somebody.
+func stuck(pack,u)->bool:
+	var all0=true
+	for a in pack:
+		var d=a.p.distance_to(u.p)
+		if a.get("after",0)!=u.id or d<a.best-.7 or d<SEEK or a.target or a.mode=="feed" or a.calm>60 or a.get("toss",0)>0:
+			a.after=u.id
+			a.best=d
+			a.gain=g.tick_count
+		if g.tick_count-a.gain<STUCK:all0=false
+	return all0
+
+# A few steps along the way to p, as the next den.
+func lead(a,p)->bool:
+	var ahead=p
+	for q in land.path(a.p,p):
+		if q.distance_squared_to(a.p)>4.:
+			ahead=q
+			break
+	var jam=a.get("jam",0)
+	var turns=[.0,.5,-.5,1.,-1.,1.6,-1.6] if jam<1 else ([.8,-.8,1.4,-1.4,2.,-2.,.0] if (jam+a.id)%2 else [-.8,.8,-1.4,1.4,-2.,2.,.0])
+	for turn in turns:
+		var q=a.p+(ahead-a.p).limit_length(2.6 if jam<1 else 1.3).rotated(turn)
+		if off_limits(a,q) or !(connected(a.p,q) or hunts(a) and dry(q) and !trunk(q)):continue
+		a.den=q
+		a.goal=q
+		a.mode="return"
+		if jam>0 and g.tick_count%80==0:a.jam=0
+		return true
+	if hunts(a):a.jam=jam+1
+	return false
+
+func spawn(p,den,slot,cold=false):
+	var many=living()
+	if !enabled or (!fair and next_id>(120 if bold else (COLD_LAST if cold else 4))) or many>(3 if bold or !cold else MOST-1) or wolves.size()>=MOST or safe(p) or !dry(p):return null
 	var a={"id":next_id,"team":-1,"p":p,"den":den,"slot":slot,
 		"hp":HEALTH,"max":HEALTH,"yaw":.65+PI*slot,"speed":.0,"velocity":Vector2.ZERO,
 		"goal":p,"mode":"idle","target":0,"attack":-1.,"hit":.0,"death":-1.,"fade":.0,
@@ -309,6 +627,7 @@ func predict(a,ahead):
 	return point if dry(point) else a.p
 
 func eligible(u):
+	if u!=null and prone(u):return true
 	return u!=null and u.hp>0. and !u.ship and !u.garrison and !u.ragdoll and !u.home_phase and u.drown<=.0 and u.air<=.0 and u.debark<=.0 and u.role!="echo" and !u.veil
 
 # Settlers who belong to nobody have numbers of their own. A wolf remembers
@@ -334,14 +653,17 @@ func quarry(a,u):
 	if u!=null and u.has("camp"):
 		return stray(u) and u.p.distance_squared_to(a.den)<=LEASH*LEASH and !protected_at(u.p) and !protected_at(a.p)
 	if !eligible(u) or absf(u.p.y)>land.latitude_cap or u.p.distance_squared_to(a.den)>LEASH*LEASH:return false
-	if protected_at(u.p) or protected_at(a.p):return false
-	return !in_lane(u.p,1.9) and !in_lane(a.p,1.9)
+	if off_limits(a,u.p) or off_limits(a,a.p):return false
+	return hunts(a) or (!in_lane(u.p,1.9) and !in_lane(a.p,1.9))
 
 func hostile(a,u):
-	if !a or !u or a.hp<=.0 or a.mode not in ["alert","chase","bite"]:return false
+	if !a or !u or a.hp<=.0:return false
+	# Whoever comes to help does not leave it alone with the body.
+	if a.mode=="feed":return a.p.distance_squared_to(u.p)<25.
+	if a.mode not in ["alert","chase","bite"]:return false
 	var prey=victim(a.target)
 	# Our own people also help settlers who are still nobody's.
-	if !prey or (u.team!=0 if prey.has("camp") else prey.team!=u.team):return false
+	if !prey or (u.team!=0 if prey.has("camp") else !g.tribes.is_ally(prey.team,u.team)):return false
 	refresh()
 	return quarry(a,prey)
 
@@ -349,7 +671,7 @@ func threat(u,radius):
 	var best=null
 	var limit=radius*radius
 	for a in wolves:
-		if !a.target or a.hp<=.0:continue
+		if !a.target and a.mode!="feed" or a.hp<=.0:continue
 		var d=a.p.distance_squared_to(u.p)
 		if d>limit or (best and d==limit and a.id>best.id):continue
 		if hostile(a,u):
@@ -358,14 +680,16 @@ func threat(u,radius):
 	return best
 
 func seek(a):
+	if fair and g.tick_count<fair.PEACE:return
 	if a.calm>0 or a.elapsed<1.6 or a.look>0:return
 	a.look=10+(a.id%4)
+	if hunts(a) and !gathered(a):return
 	var nearest=null
 	var best=SEEK*SEEK
 	for u in g.units:
 		var d=a.p.distance_squared_to(u.p)
 		if d>best or (nearest and d==best and u.id>nearest.id):continue
-		if !quarry(a,u) or !connected(a.p,u.p) or !connected(a.den,u.p):continue
+		if !quarry(a,u) or !gets_to(a.p,u.p) or !gets_to(a.den,u.p):continue
 		best=d
 		nearest=u
 	for s in g.omens.settlers:
@@ -376,15 +700,18 @@ func seek(a):
 	if nearest:alert(a,nearest)
 
 func alert(a,u):
-	if !a or a.hp<=0. or a.calm>0 or a.mode=="return":return false
+	if !a or a.hp<=0. or a.calm>0 or a.mode in ["return","feed"]:return false
 	refresh()
-	if !quarry(a,u) or a.p.distance_squared_to(u.p)>SEEK*SEEK or !connected(a.p,u.p):return false
+	if !quarry(a,u) or a.p.distance_squared_to(u.p)>SEEK*SEEK or !gets_to(a.p,u.p):return false
 	a.mode="alert"
 	a.target=name_of(u)
 	a.goal=u.p
 	a.rest=22+a.slot*5
 	a.attack=-1.
 	a.charge=0
+	a.ring=0
+	a.erase("flank")
+	rouse(a,u)
 	voice(a,"warn")
 	return true
 
@@ -399,7 +726,7 @@ func retreat(a):
 	drop_target(a)
 	a.mode="return"
 	a.goal=a.den
-	a.calm=100
+	a.calm=24 if hunts(a) else 100
 	a.look=16
 
 # Nobody spins on the spot: quick in the hunt, in small steps otherwise.
@@ -409,8 +736,8 @@ func face(a,p):
 	a.yaw=rotate_toward(a.yaw,PI*.5-(p-a.p).angle(),rate)
 
 func barred(a,next):
-	if absf(next.y)>land.latitude_cap or (protected_at(next) and !protected_at(a.p)):return true
-	if a.mode!="return" and in_lane(next,1.9):return true
+	if absf(next.y)>land.latitude_cap or (off_limits(a,next) and !off_limits(a,a.p)):return true
+	if a.mode!="return" and !hunts(a) and in_lane(next,1.9):return true
 	return !connected(a.p,next)
 
 # It goes where its nose points and turns while it goes, slower the more it has
@@ -427,9 +754,42 @@ func walk(a,goal,speed):
 	if direction.length()<.12 or barred(a,next):
 		next=a.p.move_toward(to,stride)
 		if to!=goal and barred(a,next):next=a.p.move_toward(goal,stride)
-		if barred(a,next):return false
+		if barred(a,next):return hunts(a) and slip(a,to,stride)
 	a.p=next
 	return true
+
+# A pack on its way does not stop at a trunk or a steep bank: it goes round, always
+# on the side it began with. People walk the same ground.
+func slip(a,to,stride):
+	var way=(to-a.p).angle()
+	var hand=-1. if a.id%2 else 1.
+	for turn in [.0,.45,-.45,.9,-.9,1.35,-1.35,1.8,-1.8]:
+		var dir=Vector2.from_angle(way+turn*hand)
+		var next=a.p+dir*stride
+		if !dry(next) or trunk(next) and !trunk(a.p) or trunk(a.p+dir*.26) and !trunk(a.p) or (off_limits(a,next) and !off_limits(a,a.p)):continue
+		a.p=next
+		face(a,a.p+dir)
+		return true
+	return false
+
+# Whether this wolf can get at p: in a straight line, or, for a pack on the hunt, at
+# all.
+func gets_at(a,p)->bool:
+	return gets_to(a.p,p) or hunts(a) and land.reachable(a.p,p)
+
+# A pack waits for its last ones before anybody shows himself.
+func gathered(a)->bool:
+	var u=g.by_id(hunt.prey)
+	if !u:return true
+	var here=0
+	var all0=0
+	for b in wolves:
+		if b.hp<=.0 or b.leaving or !hunts(b):continue
+		all0+=1
+		here+=int(b.p.distance_squared_to(u.p)<56.)
+	if here>=mini(3,all0):return true
+	a.eager=a.get("eager",0)+1
+	return a.eager>26
 
 func heading(a):return Vector2(sin(a.yaw),cos(a.yaw))
 
@@ -445,6 +805,8 @@ func around(a,goal):
 		if u:stop.append([u.p,.36])
 	for b in wolves:
 		if b.id!=a.id:stop.append([b.p,.38 if b.hp>.0 else .3])
+		# and nobody steps on what another one eats
+		if b.id!=a.id and b.mode=="feed" and a.get("meal",0)!=b.get("meal",0):stop.append([b.goal,.42])
 	if a.target:
 		var u=victim(a.target)
 		if u:stop.append([u.p,.46])
@@ -511,26 +873,39 @@ func leave(a):
 
 func back(a):
 	var home=a.den+Vector2.from_angle(a.id*2.4)*.69
-	if protected_at(home) or !connected(a.den,home):home=a.den
-	if protected_at(a.den) or !dry(a.den):
+	if off_limits(a,home) or !connected(a.den,home):home=a.den
+	if off_limits(a,a.den) or !dry(a.den):
 		if !leave(a):a.leaving=true
 		return
 	if a.p.distance_squared_to(home)<.04:
 		rest(a)
 		return
 	a.goal=home
+	if hunts(a):
+		# On the way to its prey. A trunk in the way is no reason to give up: it stops
+		# for a moment and track() finds another side.
+		if walk(a,home,a.get("pace",184)*.01):return
+		a.jam=a.get("jam",0)+1
+		a.den=a.p
+		rest(a)
+		a.rest=8
+		return
 	if !walk(a,home,1.84) and !leave(a):a.leaving=true
 
 func pursue(a):
 	var u=victim(a.target)
-	if !quarry(a,u) or !dry(u.p) or a.p.distance_squared_to(a.den)>LEASH*LEASH:
+	if !quarry(a,u) or !dry(u.p) or !hunts(a) and a.p.distance_squared_to(a.den)>LEASH*LEASH:
 		retreat(a)
 		return
 	var distance=a.p.distance_to(u.p)
-	if distance>4.65:
+	if distance>GIVE_UP:
 		retreat(a)
 		return
 	a.goal=u.p
+	var down=prone(u)
+	var pack=team(a)
+	var many=pack.size()
+	if down and distance<1.3:pin(u)
 	if a.mode=="alert":
 		face(a,u.p)
 		if a.rest<=0:a.mode="chase"
@@ -540,14 +915,35 @@ func pursue(a):
 		if a.charge==2:voice(a,"snarl")
 		a.attack=float(a.charge)/BITE
 		face(a,u.p)
-		if a.charge==CONTACT and distance<=REACH and absf(land.altitude(a.p)-land.altitude(u.p))<.46 and connected(a.p,u.p):
+		# It leaps after somebody who walks on, or nobody on the move is ever caught.
+		var gap0=distance-(DOWN_STAND if down else STAND)
+		if a.charge<=CONTACT and gap0>.02:
+			var next=a.p.move_toward(u.p,minf(gap0,LUNGE/HZ))
+			if !barred(a,next) or hunts(a) and dry(next) and !off_limits(a,next):a.p=next
+			distance=a.p.distance_to(u.p)
+		if a.charge==CONTACT and distance<=(DOWN_REACH if down else REACH) and absf(land.altitude(a.p)-land.altitude(u.p))<.6 and land.passable(a.p.lerp(u.p,.5)):
 			voice(a,"bite")
 			jaws=art.teeth(a.id) if art else null
 			if u.has("camp"):g.omens.bitten(u,a.p.direction_to(u.p))
-			else:g.hurt(u,7.,false,a.p.direction_to(u.p),"bite")
+			else:
+				cry(u)
+				startle(u)
+				for b in pack:b.bit=1
+				if down and g.bodies:g.bodies.worry(u.id,land.spot(a.p+heading(a)*.3,.05),land.frame(a.p)*Vector3(-heading(a).x,.35,-heading(a).y)*1.5)
+				g.hurt(u,TEAR if down else TEETH.get(u.role,TOOTH),false,a.p.direction_to(u.p),"bite")
+				if u.hp>.0 and !down:
+					# Two of them hold an unarmed one fast. A fighter keeps his feet.
+					if many>1 and !u.hero and u.role in ["hand","mender","turncoat"]:u.stun=maxf(u.stun,.5)
+					if pull_down(a,u,many):
+						voice(a,"snarl")
+						for b in pack:b.cd=mini(b.cd,16+b.id%4*9)
 			jaws=null
-			if u.state!="free" if u.has("camp") else u.hp<=.0:
-				retreat(a)
+			if u.has("camp"):
+				if u.state!="free":
+					retreat(a)
+					return
+			elif u.hp<=.0:
+				took(a,u)
 				return
 		elif a.charge==CONTACT:voice(a,"snap")
 		if a.charge>=BITE:
@@ -555,32 +951,123 @@ func pursue(a):
 			a.attack=-1.
 			a.mode="chase"
 		return
-	if (g.tick_count+a.id)%8==0 and (!connected(a.p,u.p) or !connected(a.den,u.p)):
+	if (g.tick_count+a.id)%8==0 and (!gets_at(a,u.p) or !hunts(a) and !gets_to(a.den,u.p)):
 		retreat(a)
 		return
+	if a.get("ring",0)>0:
+		if !down and many>1 and u.hp>=u.max*.98:
+			surround(a,u,pack,distance)
+			return
+		a.ring=0
+		a.erase("flank")
 	# Everybody comes from a side of his own. One who stands too close to the
 	# next goes round, but not when it is his turn to bite anyway.
+	var stand=DOWN_STAND if down else STAND
 	var shift=.0
 	if distance<2.4:shift=crowding(a,u)
-	if distance>.62 or absf(shift)>.45:
+	# Two at a time and never in the same moment: nobody jumps while the teeth of
+	# another are about to close.
+	var turn1=!a.cd
+	if turn1:
+		var busy=0
+		for b in pack:
+			if b!=a and b.mode=="bite" and b.charge<CONTACT+3:
+				busy+=1
+				if busy>1 or b.charge<7:turn1=false
+	# Whose turn it is does not shuffle about for a better place.
+	var ripe=turn1 and distance<stand+.3 and absf(shift)<1.
+	if !ripe and (distance>stand+.08 or absf(shift)>.45):
 		var aim=u.p
 		if distance<2.4:
-			var place=u.p+Vector2.from_angle((a.p-u.p).angle()+clampf(shift,-.9,.9))*STAND
-			if !protected_at(place) and connected(a.p,place):aim=place
-		if aim!=u.p or distance>.62:
+			var place=u.p+Vector2.from_angle((a.p-u.p).angle()+clampf(shift,-.9,.9))*stand
+			if !off_limits(a,place) and connected(a.p,place):aim=place
+		if hunts(a) and distance>1.2:
+			var turn0=way_round(a,u)
+			if turn0!=u.p:aim=turn0
+		if aim!=u.p or distance>stand+.08:
 			if yields(a):return
-			if !walk(a,aim,1.65 if distance>.62 else 1.):retreat(a)
+			if !walk(a,aim,(RUSH if distance>1.1 else 1.65) if distance>stand+.08 else 1.):
+				# A trunk or another wolf in the way. A pack does not lose its prey over it.
+				a.jam=a.get("jam",0)+1
+				if !hunts(a) or a.jam>80:retreat(a)
+				else:face(a,u.p)
+			else:a.jam=0
 			return
 	face(a,u.p)
-	# One after the other: nobody jumps while the teeth of another are closing.
-	if !a.cd:
-		for b in wolves:
-			if b.id!=a.id and b.target==a.target and b.mode=="bite" and b.charge<CONTACT+3:return
-	if !a.cd and absf(angle_difference(a.yaw,PI*.5-(u.p-a.p).angle()))<.22:
+	if turn1 and absf(angle_difference(a.yaw,PI*.5-(u.p-a.p).angle()))<.22:
 		a.mode="bite"
 		a.charge=0
-		a.cd=61+a.slot*4
+		a.cd=61+a.slot*4 if many<2 else PACK_REST+a.id%4*3
 		a.attack=.0
+
+# Something solid between them: the way people would walk, looked up four times a
+# second. Without that it is the prey itself.
+func way_round(a,u)->Vector2:
+	if (g.tick_count+a.id)%10==0 or !a.has("via"):
+		a.via=u.p
+		if !gets_to(a.p,u.p):
+			# The farthest bend it can go to in a straight line, so it does not turn back
+			# for one it has just left.
+			var first=true
+			for q in land.path(a.p,u.p):
+				if q.distance_squared_to(a.p)<=.16:continue
+				var free=connected(a.p,q)
+				if first or free:a.via=q
+				if !free and !first:break
+				first=false
+	return a.via if a.via.distance_squared_to(u.p)>.25 else u.p
+
+# Every one of them takes a side of its own and they go round it at a trot. When they
+# stand on all sides they go in at once.
+func surround(a,u,pack,distance):
+	if distance<RING+.7 or g.tick_count%2:a.ring-=1
+	if !a.has("flank") or pack.any(func(b):return !b.has("flank")):flanks(u,pack)
+	var round0=1. if u.id%2 else -1.
+	a.flank=wrapf(a.flank+round0*.010,-PI,PI)
+	var there=0
+	for b in pack:there+=int(b.p.distance_squared_to(u.p)<4. and b.has("flank") and absf(angle_difference((b.p-u.p).angle(),b.flank))<.55)
+	if a.ring<=0 or there>=pack.size():
+		for i in pack.size():
+			pack[i].ring=0
+			pack[i].erase("flank")
+			pack[i].cd=mini(pack[i].cd,i*7)
+			if pack[i].mode=="alert":pack[i].rest=0
+		voice(a,"snarl")
+		startle(u)
+		return
+	if yields(a):return
+	if hunts(a) and distance>RING+.4:
+		var corner=way_round(a,u)
+		if corner!=u.p:
+			walk(a,corner,RUSH)
+			return
+	var now=(a.p-u.p).angle()
+	var off=angle_difference(now,a.flank)
+	# Far off it heads for its side at once, close by it keeps to the ring.
+	var place=u.p+Vector2.from_angle(now+clampf(off,-.8,.8))*(RING+.25*minf(1.,absf(off)))
+	if off_limits(a,place) or !connected(a.p,place):
+		# No room on that side. From afar it comes closer all the same.
+		if distance<RING+.4 or !walk(a,u.p,RUSH):face(a,u.p)
+		return
+	walk(a,place,RUSH if distance>2.6 or absf(off)>.6 else 1.5)
+
+# The sides are dealt out in the order in which they come, so nobody crosses over: the
+# ones at the ends of the line go all the way round.
+func flanks(u,pack):
+	var middle=Vector2.ZERO
+	for b in pack:middle+=(b.p-u.p).normalized()
+	var base=middle.angle() if middle.length_squared()>.01 else (pack[0].p-u.p).angle()
+	var list=pack.duplicate()
+	var at={}
+	for b in list:at[b.id]=angle_difference(base,(b.p-u.p).angle())
+	list.sort_custom(func(x,y):return at[x.id]<at[y.id] or at[x.id]==at[y.id] and x.id<y.id)
+	for i in list.size():list[i].flank=wrapf(base+(i-(list.size()-1)*.5)*TAU/list.size(),-PI,PI)
+
+# As long as they are on somebody he does not get up again.
+func pin(u):
+	var body=g.bodies.active.get(u.id) if g.bodies else null
+	if body and u.air<=.0:body.timeleft=maxf(body.timeleft,.8)
+	u.stun=maxf(u.stun,.9)
 
 # How far round the victim this one has to go to have its own side of it.
 func crowding(a,u):
@@ -614,7 +1101,7 @@ func line(a):
 	return [a.p-h*RUMP,a.p+h*nose]
 
 # Animals are not ghosts: they step aside for each other and for people, nose,
-# flank and hind end. One that bites holds its ground and the others give way.
+# flank and hind end. One that bites or eats holds its ground and the others give way.
 func spread(a):
 	var push=Vector2.ZERO
 	var own=line(a)
@@ -631,10 +1118,12 @@ func spread(a):
 			d=d.normalized() if d.length()>.01 else Vector2.from_angle(a.id*2.4)
 		else:d/=l
 		var share=.5
-		if a.mode=="bite" and b.mode!="bite":share=.0
-		elif b.mode=="bite" and a.mode!="bite" or b.hp<=.0:share=1.
+		var firm=a.mode in ["bite","feed"]
+		if firm and b.mode not in ["bite","feed"]:share=.0
+		elif !firm and b.mode in ["bite","feed"] or b.hp<=.0:share=1.
 		push+=d*(room-l)*share
-	var near=[victim(a.target) if a.target else null]
+	var prey=victim(a.target) if a.target else null
+	var near=[prey if prey and !prone(prey) else null]
 	# Everybody else is looked for eight times a second only.
 	if (g.tick_count+a.id)%5==0:
 		a.near=0
@@ -656,7 +1145,7 @@ func spread(a):
 		push+=d*(BODY-l)
 	if push.length_squared()<.00001:return
 	var next=a.p+push.limit_length(2.2/HZ)
-	if (!protected_at(next) or protected_at(a.p)) and connected(a.p,next):a.p=next
+	if (!off_limits(a,next) or off_limits(a,a.p)) and connected(a.p,next):a.p=next
 
 func fall(a,quiet=false):
 	drop_target(a)
@@ -730,16 +1219,27 @@ func scare(p,r):
 			voice(a,"hurt")
 			retreat(a)
 
-func damage(a,amount,velocity=Vector2.ZERO,_cause="impact"):
+func damage(a,amount,velocity=Vector2.ZERO,cause="impact"):
 	if !a or a.hp<=.0 or amount<=.0 or g.state!="play":return false
+	# Two arrows are enough for a wolf: archers who stand together keep a pack off.
+	if cause in ["arrow","volley"]:amount*=ARROW
 	a.hp=maxf(.0,a.hp-amount)
 	a.hit=1.
 	if a.hp<=.0:
 		fall(a)
+		if hunts(a) and wolves.filter(func(b):return b.hp>.0 and hunts(b)).size()*2<=hunt.ids.size():disband()
 		return true
 	a.flinch=5
 	a.recoil=velocity.normalized()*.018
 	voice(a,"hurt")
+	# An arrow in the side: it breaks off and comes again from somewhere else.
+	if cause in ["arrow","volley"] and (a.mode in ["alert","chase","feed"] or a.mode=="bite" and a.charge<CONTACT-3):
+		var out=a.p+velocity.normalized().rotated(.5 if a.id%2 else -.5)*2.6
+		retreat(a)
+		if hunts(a) and !off_limits(a,out) and connected(a.p,out):
+			a.den=out
+			a.goal=out
+		a.calm=SHY
 	return true
 
 func move_one(a):
@@ -766,6 +1266,7 @@ func move_one(a):
 				var out=offstage(a.p,a.id)
 				a.rest=80
 				a.goal=out if out!=null else a.p+Vector2.from_angle(a.id*2.4+g.tick_count*.07)*3.
+				a.goal.y=clampf(a.goal.y,-land.latitude_cap,land.latitude_cap)
 			a.rest-=1
 			if !walk(a,a.goal,2.5):a.rest=mini(a.rest,12)
 			a.velocity=(a.p-from)*HZ
@@ -783,9 +1284,9 @@ func move_one(a):
 		return
 	if a.mode!="return":
 		a.fade=minf(1.,a.fade+.025)
-		if protected_at(a.p) or (a.target and !quarry(a,victim(a.target))):
+		if off_limits(a,a.p) or (a.target and !quarry(a,victim(a.target))):
 			retreat(a)
-		elif (g.tick_count+a.id*13)%100==0 and (!dry(a.den) or protected_at(a.den) or !timber(a.den,2)):
+		elif !hunts(a) and !a.get("out",false) and (g.tick_count+a.id*13)%100==0 and (!dry(a.den) or protected_at(a.den) or !timber(a.den,2)):
 			if !leave(a):
 				retreat(a)
 				a.leaving=true
@@ -803,34 +1304,56 @@ func move_one(a):
 		if !protected_at(hit) and connected(a.p,hit):a.p=hit
 		a.recoil*=.81
 	elif a.mode=="return":back(a)
+	elif a.mode=="feed":feast(a)
 	else:
-		if !a.target:seek(a)
+		if !a.target and (bold or hunts(a) or g.tick_count>=peace):seek(a)
 		if a.target:pursue(a)
 		else:roam(a)
 	if !a.flinch:spread(a)
 	a.velocity=(a.p-before)*HZ
 	a.speed=a.velocity.length()
-	a.gait+=a.speed/HZ
+	# Whoever drags something walks backwards, and so do its legs.
+	if a.mode=="feed" and a.velocity.dot(heading(a))<.0:a.gait=maxf(.0,a.gait-a.speed/HZ)
+	else:a.gait+=a.speed/HZ
 
 func step():
 	if !enabled or g.state!="play":return
-	if wolves.is_empty() and (mask==3 or g.tick_count<wake):return
+	if fair:
+		if !fair.on():return
+		refresh()
+		fair.step()
+		if !hunt.ids.is_empty():track()
+		for i in range(wolves.size()-1,-1,-1):
+			move_one(wolves[i])
+		return
+	var cold=g.tick_count%HZ==0 and !bold and snowy()
+	if wolves.is_empty() and !cold and hunt.ids.is_empty() and (mask==full() or g.tick_count<wake):return
 	refresh()
 	settle()
+	if cold:winter()
+	if !hunt.ids.is_empty():track()
 	for i in range(wolves.size()-1,-1,-1):
 		move_one(wolves[i])
 
 func snapshot():
-	return {"schema":1,"wake":wake,"cursor":cursor,"mask":mask,"next_id":next_id,"wolves":wolves.duplicate(true)}
+	return {"schema":1,"wake":wake,"cursor":cursor,"mask":mask,"next_id":next_id,"wolves":wolves.duplicate(true),"hunt":hunt.duplicate(true)}
 
 static func valid_snapshot(row,chapter=-1):
 	if !(row is Dictionary):return false
 	if row.is_empty():return true
-	if row.size()!=6 or row.get("schema")!=1 or !(row.get("wolves") is Array):return false
-	if row.wolves.size()>4 or (chapter in [0,1] and !row.wolves.is_empty()):return false
+	# Saves from before the winter packs have no hunt.
+	if row.has("hunt"):
+		var h=row.hunt
+		if !(h is Dictionary) or h.size()!=5 or !(h.get("ids") is Array) or h.ids.size()>4:return false
+		for key in ["next","prey","until","n"]:
+			if !(h.get(key) is int) or h[key]<0 or h[key]>100000000:return false
+		for id in h.ids:
+			if !(id is int) or id<1 or !(row.get("next_id") is int) or id>=row.next_id:return false
+	if row.size()!=6+int(row.has("hunt")) or row.get("schema")!=1 or !(row.get("wolves") is Array):return false
+	if row.wolves.size()>MOST or (chapter in [0,1] and !row.wolves.is_empty()):return false
 	for key in ["wake","cursor","mask","next_id"]:
 		if !(row.get(key) is int) or row[key]<0 or row[key]>100000000:return false
-	if row.mask>3 or row.cursor>3150 or row.next_id<1 or row.next_id>(61 if chapter==3 else 5):return false
+	if row.mask>3 or row.cursor>3150 or row.next_id<1 or row.next_id>125:return false
 	var span=256 if chapter<0 else 176+8*chapter
 	var previous=0
 	for a in row.wolves:
@@ -840,19 +1363,26 @@ static func valid_snapshot(row,chapter=-1):
 			if !(v is Vector2) or !v.is_finite() or absf(v.x)>span*.5+.01 or absf(v.y)>span*.25-6.99:return false
 		for field in ["recoil","velocity"]:
 			var v=a.get(field)
-			if !(v is Vector2) or !v.is_finite() or v.length_squared()>16.:return false
+			if !(v is Vector2) or !v.is_finite() or v.length_squared()>(16. if field=="recoil" else 36.):return false
 		for key in ["id","slot","target","charge","cd","rest","turn","look","flinch","calm"]:
 			if !(a.get(key) is int) or a[key]<0 or a[key]>100000000:return false
 		for key in ["hp","yaw","speed","attack","hit","death","fade","elapsed","gait"]:
 			if typeof(a.get(key)) not in [TYPE_FLOAT,TYPE_INT] or !is_finite(a[key]):return false
 		if a.id<=previous or a.id>=row.next_id or a.slot>1:return false
 		previous=a.id
-		if a.hp<.0 or a.hp>HEALTH or a.elapsed<.0 or a.gait<.0 or a.speed<.0 or a.speed>4.:return false
+		if a.hp<.0 or a.hp>HEALTH or a.elapsed<.0 or a.gait<.0 or a.speed<.0 or a.speed>6.:return false
 		if !(a.get("toss",0) is int) or a.get("toss",0)<0 or a.get("toss",0)>FLIGHT:return false
 		if typeof(a.get("loft",.0)) not in [TYPE_FLOAT,TYPE_INT] or !(a.get("loft",.0)>=.0 and a.get("loft",.0)<=1.4):return false
 		if !(a.get("push",Vector2.ZERO) is Vector2) or !a.get("push",Vector2.ZERO).is_finite() or a.get("push",Vector2.ZERO).length_squared()>37.:return false
 		if a.get("toss",0)>0 and !a.has("push"):return false
-		if a.charge>BITE or a.cd>65 or a.flinch>5 or a.calm>100 or a.rest>300 or a.look>16:return false
+		for key in ["ring","fed","meal","wait","bit","jam","pace","eager","near","after","gain"]:
+			if !(a.get(key,0) is int) or a.get(key,0)<0 or a.get(key,0)>100000000:return false
+		for key in ["flank","best"]:
+			if a.has(key) and !(a[key] is float and is_finite(a[key])):return false
+		if a.has("hold") and !(a.hold is int):return false
+		if a.has("via") and !(a.via is Vector2 and a.via.is_finite()):return false
+		if a.get("ring",0)>CIRCLE or !(a.get("dragged",.0) is float) or !(a.get("dragged",.0)>=.0 and a.get("dragged",.0)<=1.):return false
+		if a.charge>BITE or a.cd>65 or a.flinch>5 or a.calm>CALM or a.rest>300 or a.look>16:return false
 		if a.hit<.0 or a.hit>1. or a.fade<.0 or a.fade>1. or a.attack< -1. or a.attack>1.:return false
 		if (a.mode in ["alert","chase","bite"])!=(a.target>0):return false
 		if (a.mode=="bite")!=(a.attack>=.0):return false
@@ -869,14 +1399,224 @@ func restore(row):
 		cursor=0
 		mask=0
 		wolves=[]
+		hunt=_quiet()
 	else:
 		wake=row.wake
 		next_id=row.next_id
 		cursor=row.cursor
 		mask=row.mask
 		wolves=row.wolves.duplicate(true)
+		hunt=row.hunt.duplicate(true) if row.has("hunt") else _quiet()
 	stamp.clear()
 	if !wolves.is_empty():
 		refresh()
 	if art:art.render(wolves,.0)
 	return true
+
+# --- a pack at work --------------------------------------------------------------
+
+# The others that are after the same one, itself among them, by number.
+func team(a):
+	var list=[]
+	for b in wolves:
+		if b.hp>.0 and !b.leaving and (b==a or b.target and b.target==a.target):list.append(b)
+	return list
+
+# Those who would come if one of them gives tongue.
+func mates(a):
+	var list=[]
+	for b in wolves:
+		if b==a or b.hp<=.0 or b.leaving or b.mode in ["fall","feed"] or b.get("toss",0)>0 or b.p.distance_squared_to(a.p)>=100.:continue
+		if hunts(b) if hunts(a) else bold or b.den.distance_squared_to(a.den)<9.:list.append(b)
+	return list
+
+func rouse(a,u):
+	var list=mates(a)
+	if list.is_empty():return
+	a.ring=CIRCLE
+	a.erase("flank")
+	for b in list:
+		if b.target:continue
+		if !quarry(b,u) or b.p.distance_squared_to(u.p)>64. or !gets_at(b,u.p):continue
+		b.mode="alert"
+		b.target=name_of(u)
+		b.goal=u.p
+		b.rest=8+b.id%4*5
+		b.attack=-1.
+		b.charge=0
+		b.calm=0
+		b.ring=CIRCLE
+		b.erase("flank")
+
+# Somebody its pack has pulled down. He is as good as caught, not a fallen soldier.
+func prone(u):
+	return u.get("ragdoll",false) and u.hp>.0 and !u.ship and u.drown<=.0 and u.last_impact=="wolf"
+
+func spared(u):return u.has("camp") or u.hero or g.mission and g.mission.is_guest(u)
+
+func pull_down(a,u,many):
+	if spared(u) or u.ward or prone(u):return false
+	var share=u.hp/u.max
+	var fighter=u.role=="guardian"
+	if share>(FALLS_FIGHTER if fighter else FALLS if many>1 else FALLS_ALONE) or fighter and many<2:return false
+	return g.bodies.launch(u,a.p.direction_to(u.p)*.95,.1,.27,"wolf")
+
+# It is over for one of them. The one that did it stays with the body and drags it a
+# little, the others are after the next, until the pack has had enough.
+func took(a,u):
+	var all=team(a)
+	var pack=hunts(a)
+	for b in wolves if pack else all:
+		if !pack or hunts(b):b.fed=b.get("fed",0)+1
+	var enough=!pack or a.fed>=appetite()
+	var next=null if enough and pack else another(a,u)
+	if pack and next:hunt.prey=next.id
+	var place=u.p
+	var sits=[a]
+	all.sort_custom(func(x,y):return x==a and y!=a or (y!=a and x.p.distance_squared_to(place)<y.p.distance_squared_to(place)) if x!=y else false)
+	for b in all:
+		if b!=a and next and quarry(b,next) and b.p.distance_squared_to(next.p)<64. and gets_at(b,next.p):
+			b.target=name_of(next)
+			b.mode="alert"
+			b.rest=6+b.id%4*4
+			b.goal=next.p
+			b.attack=-1.
+			b.charge=0
+			b.ring=CIRCLE
+			b.erase("flank")
+			continue
+		drop_target(b)
+		# Two find room at a body, from two sides. The others keep watch.
+		var side0=absf(angle_difference((b.p-place).angle(),(a.p-place).angle()))
+		if b!=a and (sits.size()>1 or side0<1.75):
+			rest(b)
+			b.calm=MEAL
+			b.rest=MEAL+30
+			if hunts(b):away(b,place)
+			continue
+		if b!=a:sits.append(b)
+		b.mode="feed"
+		b.meal=u.id
+		b.goal=place
+		b.rest=MEAL+(0 if b==a else 10+b.id%3*6)
+		b.dragged=.0 if b==a else DRAG
+		b.erase("hold")
+
+# A few steps back from a body others are at, then it looks about.
+func away(b,place):
+	var out=(b.p-place).normalized()
+	for turn in [.0,.6,-.6,1.2,-1.2]:
+		var q=b.p+out.rotated(turn)*.8
+		if !dry(q) or trunk(q) or off_limits(b,q) or !connected(b.p,q):continue
+		b.mode="walk"
+		b.goal=q
+		return
+
+# So many are enough for the whole pack.
+func appetite()->int:return maxi(1,hunt.ids.size()-1)
+
+func another(a,gone):
+	var best=null
+	var cost=14.
+	for u in g.units:
+		if u==gone or u.hero or u.get("mustered",false) or !quarry(a,u) or u.p.distance_squared_to(a.p)>81.:continue
+		var c=worth(u)+u.p.distance_to(gone.p)*.7
+		if c<cost and gets_at(a,u.p):
+			cost=c
+			best=u
+	return best
+
+func feast(a):
+	if a.rest<=0:
+		a.meal=0
+		if hunts(a) and a.get("fed",0)>=appetite():
+			disband()
+			return
+		if hunts(a):rest(a)
+		else:retreat(a)
+		return
+	face(a,a.goal)
+	var d=a.p.distance_to(a.goal)
+	if a.dragged<DRAG and a.rest<MEAL-34:
+		# Backwards, with the body between its teeth.
+		var step=.42/HZ*smoothstep(.0,.12,minf(a.dragged+.02,DRAG-a.dragged+.02))
+		var next=a.p-heading(a)*step
+		if d>.7 or off_limits(a,next) or !connected(a.p,next):a.dragged=DRAG
+		else:
+			a.p=next
+			a.goal-=heading(a)*step
+			if g.bodies:
+				var mouth=land.spot(a.p+heading(a)*.36,.12)
+				if !a.has("hold"):
+					var hold=g.bodies.lying(a.meal,mouth)
+					a.hold=hold[0] if hold else -1
+				g.bodies.haul(a.meal,mouth,a.hold)
+			a.dragged+=step
+			for b in wolves:
+				if b!=a and b.mode=="feed" and b.get("meal",0)==a.meal:b.goal=a.goal
+	elif d>DOWN_STAND+.05:walk(a,a.goal+(a.p-a.goal).normalized()*DOWN_STAND,.9)
+
+# Half of them dead, or fed: the pack turns back into the wood.
+func disband():
+	for a in wolves:
+		if a.hp<=.0 or !hunts(a):continue
+		retreat(a)
+		if !a.get("out",false):a.leaving=true
+	hunt.ids=[]
+
+# Somebody else within reach of a pack whose prey got away.
+func turn(pack,but=null):
+	var list=[]
+	var cost={}
+	for side in g.tribes.n:
+		for u in game_for(side,9.):
+			var d=u.p.distance_to(pack[0].p)
+			if u==but or d>26.:continue
+			cost[u.id]=worth(u)+d*.4
+			list.append(u)
+	list.sort_custom(func(a,b):return cost[a.id]<cost[b.id] or cost[a.id]==cost[b.id] and a.id<b.id)
+	for u in list.slice(0,4):
+		if clear_way(pack[0].p,u.p):return u
+	return null
+
+# Whoever works beside the one they are at lets go of everything and runs: to a house
+# or to fighters if there are any, else away. Not those the player has sent somewhere
+# or told to stay, and nobody a story counts on.
+func startle(prey):
+	if bold:return
+	for u in g.units:
+		if u==prey or u.role!="hand" or u.hp<=.0 or u.p.distance_squared_to(prey.p)>FRIGHT*FRIGHT:continue
+		if u.panic or u.order and !u.auto_work or u.has("stay") or u.get("mustered",false) or u.get("transport",0) or u.stun>.0 or u.get("trance",0) or u.get("egress") or !eligible(u) or u.ragdoll or sheltered(u.p):continue
+		var to=haven(u,prey.p)
+		if to==null:continue
+		g.omens.stop(u)
+		if !g.order(u,to,true):continue
+		u.panic=PANIC
+		if u.has("next_job"):u.next_job=maxf(u.next_job,3.5)
+
+func haven(u,from):
+	var best=null
+	var near0=15.
+	for s in g.village.sites if g.village else EMPTY:
+		if s.state!="ready" or !g.tribes.is_ally(s.team,u.team):continue
+		var d=u.p.distance_to(s.p)-s.r
+		if d>=near0 or (s.p-u.p).normalized().dot((from-u.p).normalized())>.35:continue
+		var q=land.nearest(s.p+(u.p-s.p).normalized()*(s.r+.45),3)
+		if q==null or !land.reachable(u.p,q):continue
+		near0=d
+		best=q
+	for o in g.units:
+		if o.hp<=.0 or o.role not in ["guardian","slinger","mage"] or o.ship or !g.tribes.is_ally(o.team,u.team):continue
+		var d=u.p.distance_to(o.p)
+		if d<1.5 or d>=near0 or (o.p-u.p).normalized().dot((from-u.p).normalized())>.35:continue
+		var q=land.nearest(o.p+(o.p-from).normalized()*.7,3)
+		if q==null or !land.reachable(u.p,q):continue
+		near0=d
+		best=q
+	if best!=null:return best
+	var away=(u.p-from).angle()
+	for r in [6.,4.,2.5]:
+		for k in [.0,.45,-.45,.9,-.9,1.35,-1.35]:
+			var q=land.nearest(u.p+Vector2.from_angle(away+k)*r,3)
+			if q!=null and q.distance_to(from)>u.p.distance_to(from)+1. and land.reachable(u.p,q):return q
+	return null

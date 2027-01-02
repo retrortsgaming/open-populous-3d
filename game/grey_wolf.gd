@@ -11,7 +11,7 @@ const SKULL=2
 const JAW=3
 const BRUSH=6
 const TIP=7
-const MAX_PACK=4
+const MAX_PACK=12
 const MARKS=9
 const BITE_POINT=Vector3(.039,.37,.559)
 const NECK=Vector3(.0,.437,.272)
@@ -57,6 +57,7 @@ const MOVES=[
 	{"low":.09,"rear":.07,"swing":.5,"roll":.62,"dip":.06,"shake":.0,"rip":.2,"free":.62,"nose":.14,"part":2,"pull":.44}]
 const WAG=4.5        # shakes a second, for the wolf and for the one it holds
 const HEAD=Vector3(.0,.67,.4) # the middle of the skull
+const HOLD=.62        # where the clock of a bite stands still while it eats
 const LETGO=.42      # seconds from letting go to standing as before
 const THROAT=.4      # seconds from lifting the head to the first note of a howl
 const NAMES=["Spine","Shoulders","Head","Jaw","EarL","EarR","Brush","Tail"]
@@ -457,7 +458,7 @@ func _make(animal):
 	var result={"root":root,"rig":skeleton,"mesh":mesh,"elapsed":-1.,"speed":.0,"alert":.0,
 		"strike":-1.,"force":1.,"move":posmod(animal.id,MOVES.size()),"bites":animal.id,"prey":0,"mark":null,"free":.6,"held":false,"yaw":animal.yaw,"turn":.0,"twist":.0,"side":.0,"swing":.0,"menace":.0,
 		"stood":[Vector3.ZERO,Vector3.ZERO,Vector3.ZERO,Vector3.ZERO],"pressed":[Vector3.ZERO,Vector3.ZERO,Vector3.ZERO,Vector3.ZERO],
-		"cycle":.0,"gait":.0,"slide":.0,"song":-1.,"span":.0,"sung":false,"story":false,"howl":.0,"shown":1.}
+		"cycle":.0,"gait":.0,"slide":.0,"song":-1.,"span":.0,"sung":false,"story":false,"howl":.0,"shown":1.,"joint":-1,"stoop":.0,"eats":.0}
 	animals[animal.id]=result
 	return result
 
@@ -703,7 +704,8 @@ func _ease(actor,a,dt):
 		actor.turn=.0
 		actor.twist=.0
 	else:
-		actor.cycle+=maxf(.0,a.gait-actor.gait)/_pace(run)
+		# Backwards when it drags somebody.
+		actor.cycle+=(a.gait-actor.gait)/_pace(run)
 		# It turns on the spot in steps, one round of the legs for every 50 degrees.
 		round0=angle_difference(actor.yaw,a.yaw)
 		var pace=round0/span if span>.0 else .0
@@ -715,18 +717,40 @@ func _ease(actor,a,dt):
 	actor.yaw=a.yaw
 	actor.gait=a.gait
 	# Standing before its prey, waiting for the next opening.
-	var tense=1. if a.mode=="bite" or a.mode=="chase" and a.speed<.45 else (.55 if a.mode=="alert" else .0)
+	var tense=1. if a.mode=="bite" or a.mode=="chase" and a.speed<.45 else (.55 if a.mode=="alert" else (.35 if a.get("ring",0)>0 else .0))
 	actor.menace=tense if guard else move_toward(actor.menace,tense,span*4.)
 	var clock=a.attack*.5 if a.attack>=.0 else -1.
+	var meal=a.get("meal",0) if a.mode=="feed" and a.hp>.0 else 0
+	actor.eats=(1. if meal else .0) if guard else move_toward(actor.eats,1. if meal and actor.strike>=HOLD else .0,span*3.)
+	if !meal and actor.free>90.:
+		# Up again: it opens its jaws and lifts its head.
+		actor.free=maxf(HIT,actor.strike)
 	if guard:
-		actor.strike=clock
+		actor.strike=HOLD if meal else clock
 		actor.force=1.
+		if meal:
+			actor.free=99.
+			actor.prey=meal
+			actor.move=0
+	elif meal and (actor.strike<.0 or actor.prey==meal):
+		if actor.strike<.0:
+			actor.bites+=1
+			actor.move=0
+			actor.strike=.0
+			actor.mark=null
+			actor.joint=-1
+			actor.prey=meal
+		actor.held=false
+		actor.force=1.
+		actor.free=99.
+		actor.strike=minf(maxf(HOLD,actor.strike),actor.strike+span)
 	elif clock>=.0:
 		if actor.strike<.0 or actor.strike>clock+.06 or actor.force<1.:
 			actor.bites+=1
 			actor.move=posmod(actor.bites,MOVES.size())
 			actor.force=1.
 			actor.mark=null
+			actor.joint=-1
 			actor.held=false
 			actor.free=MOVES[actor.move].free
 			actor.prey=a.target
@@ -750,6 +774,15 @@ func _aim(actor,a):
 	if actor.strike<.0:return
 	var m=MOVES[actor.move]
 	var u=g.by_id(actor.prey) if actor.prey else null
+	# Somebody on the ground: the teeth go to the nearest limb and stay with it.
+	if actor.prey and (actor.free>90. or !u or u.hp<=.0 or u.get("ragdoll",false)) and g.bodies.fallen_body(actor.prey):
+		var hold=g.bodies.lying(actor.prey,w.spot(a.p+Vector2(sin(a.yaw),cos(a.yaw))*.3,.05),actor.joint)
+		if hold!=null:
+			if actor.held:_release(actor)
+			if actor.free<90.:actor.free=m.free
+			actor.joint=hold[0]
+			actor.mark=hold[1] if actor.mark==null else actor.mark.lerp(hold[1],1.-exp(-maxf(.0,since)*16.))
+			return
 	if u and u.hp<=.0:u=null
 	if actor.strike>=HIT-.001 and !actor.held and actor.free>=m.free:
 		var driver=u.model.get_meta("hit_pose") if u and u.model.has_meta("hit_pose") else null
@@ -847,15 +880,20 @@ func _pose(a,actor,shade):
 	var turn=side if actor.bites%2 else -side
 	var coil=smoothstep(.0,.13,s)*(1.-smoothstep(.2,HIT-.01,s))*force
 	var drive=(pow(clampf((s-.17)/(HIT-.17),.0,1.),1.7)*(1.-smoothstep(free,free+.27,s)))*force
-	var rear=m.rear*smoothstep(.16,HIT-.02,s)*(1.-smoothstep(HIT+.06,free,s))*force
+	# The teeth close on the near side of the one it bites.
+	var to=base.affine_inverse()*actor.mark if on and actor.mark!=null else null
+	# Over somebody who lies there: head down, elbows bent.
+	actor.stoop=move_toward(actor.stoop,1.-smoothstep(.30,.52,to.y-_ground(to.x,to.z)) if to!=null else .0,maxf(since,.0)*6.)
+	var stoop=actor.stoop*smoothstep(.04,HIT-.03,s)*(1.-smoothstep(free,free+.32,s))*force
+	var eats=actor.eats*alive*force
+	var tear=eats*pow(maxf(.0,sin(t*2.3+seed)),5.)
+	var rear=(1.-actor.stoop)*m.rear*smoothstep(.16,HIT-.02,s)*(1.-smoothstep(HIT+.06,free,s))*force
 	var grip=smoothstep(HIT,HIT+.14,s)*(1.-smoothstep(free-.06,free+.06,s))*force
-	var shake=m.shake*sin(TAU*WAG*(s-HIT))*grip
-	var rip=m.rip*smoothstep(HIT+.05,free-.06,s)*(1.-smoothstep(free+.02,free+.3,s))*force
+	var shake=m.shake*sin(TAU*WAG*(s-HIT if free<90. else t))*grip*(1. if free<90. else .75*tear)
+	var rip=m.rip*smoothstep(HIT+.05,free-.06,s)*(1.-smoothstep(free+.02,free+.3,s))*force+.16*tear
 	var cut=(smoothstep(.04,.2,s)-1.55*smoothstep(.2,HIT+.03,s)+.55*smoothstep(HIT+.1,free+.2,s))*force
 	var jaws=(.72*smoothstep(.07,.25,s)*(1.-smoothstep(HIT-.045,HIT+.003,s))
 		+.24*smoothstep(free-.02,free+.07,s)*(1.-smoothstep(free+.16,free+.36,s)))*force
-	# The teeth close on the near side of the one it bites.
-	var to=base.affine_inverse()*actor.mark if on and actor.mark!=null else null
 	var leap=clampf((to.z if to!=null else 1.07)-form.fang-m.nose,-.12,.72)
 	var alert=actor.alert
 	var glance=sin(t*1.139+seed)*(.115+alert*.11)*(1.-moving)*(1.-menace*.8)*(1.-howl)*(1.-force)*alive
@@ -875,21 +913,21 @@ func _pose(a,actor,shade):
 	var bob=alive*moving*(.013+.017*run)*sin(2.*beat-1.6)
 	# A gallop rocks: down on the front paws, then up from the hind ones.
 	var rock=run*moving*alive
-	var pitch=.023*moving*(1.-run)*cos(beat)*alive+.085*rock*cos(beat-.45)+.10*coil-rear+.05*menace-.09*howl+.40*(kneel-sag)*(1.-over)-.075*over
+	var pitch=.023*moving*(1.-run)*cos(beat)*alive+.085*rock*cos(beat-.45)+.10*coil-rear+.05*menace-.09*howl+.40*(kneel-sag)*(1.-over)-.075*over+.17*stoop
 	# Tilt the legs and the torso about the soil together. Rotating only
 	# the spine leaves the leading leg hanging away from steep ridges.
 	var low=form.drop*(.34*kneel+.16*sag)*(1.-over)+form.drop*over
 	var anchor=ground*Vector3(
 		.012*sin(beat)*moving*alive+side*(.047*over+.05*jolt)+.014*menace*sin(t*2.3+seed)*(1.-force)+.10*m.swing*turn*cut,
-		form.centre.y+bob-form.crouch*moving*alive-m.low*coil-.03*menace-.028*flinch-low+.02*settle+.40*sin(rear)+.006*gasp,
+		form.centre.y+bob-form.crouch*moving*alive-.05*stoop-m.low*coil-.03*menace-.028*flinch-low+.02*settle+.40*sin(rear)+.006*gasp,
 		leap*drive-.10*coil-.30*(rip-.35*m.rip*grip)-.05*rear+.03*jolt)
 	anchor.y+=platform
 	var spin=ground*Basis.from_euler(Vector3(pitch,.027*sin(beat)*moving*alive+.45*m.swing*turn*cut+.22*shake,roll))
 	var body=Transform3D(spin,anchor-spin*form.centre)
-	var chest=body*_swing(form.centre,Vector3(.035*coil-.026*drive-.19*howl+.20*nod+.13*rock*cos(beat-2.3)+.16*kneel*(1.-over),.046*flinch*side+.25*shake,.019*breathe),
+	var chest=body*_swing(form.centre,Vector3(.035*coil-.026*drive-.19*howl+.20*nod+.13*rock*cos(beat-2.3)+.16*kneel*(1.-over)+.30*stoop,.046*flinch*side+.25*shake,.019*breathe),
 		Vector3(.0,.006*breathe+.01*bob+.012*gasp,.05*drive-.02*coil-.032*flinch))
 	var dip=.128*moving*alive*(1.-drive)-.07*rock*cos(beat-.45)+.093*over-.097*alert*alive*(1.-menace)+.142*flinch
-	dip+=.17*menace*(1.-drive)-.10*coil+m.dip*drive+.62*rear+(.3 if m.part==1 else .75)*rip-.98*howl
+	dip+=.17*menace*(1.-drive)-.10*coil+m.dip*drive+.62*rear+(.3 if m.part==1 else .75)*rip-.98*howl+.72*stoop
 	dip+=-.45*jolt+.38*kneel*(1.-nod)-.62*over-.10*bounce
 	var head_rot=Vector3(dip+.029*breathe+.02*howl*sin(t*5.1),
 		glance-.185*side*flinch+shake+m.swing*turn*cut*.8+.35*side*jolt-.40*side*nod,
@@ -918,7 +956,7 @@ func _pose(a,actor,shade):
 		muzzle=fix*muzzle
 		leap+=way.z
 		if on and actor.prey:
-			var near=smoothstep(.13,.29,s)*(1.-smoothstep(free+.02,free+.34,s))*force
+			var near=.0 if actor.stoop>.2 else smoothstep(.13,.29,s)*(1.-smoothstep(free+.02,free+.34,s))*force
 			var u=g.by_id(actor.prey)
 			if near>.0 and u and u.hp>.0 and u.model.has_meta("hit_pose"):
 				u.model.get_meta("hit_pose").beware(a.id,base*(head_pose*HEAD),base*(head_pose*form.bite),.13*form.size,near)
@@ -926,7 +964,7 @@ func _pose(a,actor,shade):
 	rig.set_bone_pose(CHEST,chest)
 	head_pose.origin.y+=maxf(.0,_ground(muzzle.x,muzzle.z)+.058-muzzle.y)
 	rig.set_bone_pose(SKULL,head_pose)
-	var opening=form.gape+jaws+(.027*run+.017*breathe)*(1.-drive)+menace*(.085+.025*sin(t*31.))*(1.-coil)*(1.-drive)+over*.13+.17*grip+.30*jolt+.10*gasp
+	var opening=form.gape+jaws+(.027*run+.017*breathe)*(1.-drive)+menace*(.085+.025*sin(t*31.))*(1.-coil)*(1.-drive)+over*.13+.17*grip+.11*eats*sin(t*9.+seed)*(1.-tear)+.30*jolt+.10*gasp
 	opening=maxf(opening,howl*(.74+.05*sin(t*7.3)))
 	rig.set_bone_pose(JAW,head_pose*_swing(form.chin,Vector3(opening,.0,.0)))
 	for j in 2:
@@ -947,7 +985,7 @@ func _pose(a,actor,shade):
 	rig.set_bone_pose(BRUSH,tail)
 	rig.set_bone_pose(TIP,end)
 	var act={"strike":s if on else -1.,"force":force,"free":free,"leap":leap,"menace":menace,"kick":kick,"turning":actor.turn*alive,"twist":actor.twist*alive,
-		"brace":clampf(rear/.3,.0,1.) if m.rear>.2 and to!=null else .0,"at":to}
+		"brace":clampf(rear/.3,.0,1.) if m.rear>.2 and to!=null and actor.stoop<.1 else .0,"at":to}
 	var opened=smoothstep(.15,.2,s)*(1.-smoothstep(HIT+.02,HIT+.12,s))*force*(1.-act.brace)
 	for i in 4:
 		var foot=_stance(i,cycle,moving*alive,run,fall,side,act,ground)

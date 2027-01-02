@@ -2,6 +2,7 @@ extends RefCounted
 # Team banners on lookouts, hearths and held shrines. Poles ride on the
 # building they belong to, so recoil, fading and collapse take them along.
 # One mesh and one material: the renderer draws all of them together.
+# The flag of an expanded lodge and the washing are in craft.gd and homes.gd.
 const Looks=preload("res://looks.gd")
 const HUES=[Vector3(.026,.175,1.02),Vector3(1.0,.060,.026),Vector3(.02,.46,.05),Vector3(.95,.50,.02)]
 var c
@@ -28,15 +29,12 @@ func weave():
 	var uv=PackedVector2Array()
 	var hue=PackedColorArray()
 	var idx=PackedInt32Array()
-	for i in 17:
-		for j in 5:
-			v.append(Vector3(i/16.,j*.25-1.,.0))
-			n.append(Vector3.BACK)
-			uv.append(Vector2(i/16.,j*.5-1.))
-			hue.append(Color(1,0,0))
-			if i<16 and j<4:
-				var k=i*5+j
-				idx.append_array(PackedInt32Array([k,k+1,k+5,k+1,k+6,k+5]))
+	for p in spread(.24,idx):
+		v.append(Vector3(p.x,p.y*.5-.5,.0))
+		n.append(Vector3.BACK)
+		uv.append(p)
+		hue.append(Color(1,0,0))
+	var stem=v.size()
 	for ring in [[.0,.021,0.],[1.,.017,0.],[1.,.036,1.],[1.05,.036,1.],[1.11,.004,1.]]:
 		for j in 6:
 			var a=j*TAU/6.
@@ -46,8 +44,8 @@ func weave():
 			hue.append(Color(0,ring[2],0))
 	for r in [0,2,3]:
 		for j in 6:
-			var a=85+r*6+j
-			var b=85+r*6+(j+1)%6
+			var a=stem+r*6+j
+			var b=stem+r*6+(j+1)%6
 			idx.append_array(PackedInt32Array([a,a+6,b,b,a+6,b+6]))
 	var arr=[]
 	arr.resize(Mesh.ARRAY_MAX)
@@ -60,11 +58,24 @@ func weave():
 	cloth.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES,arr)
 	cloth.custom_aabb=AABB(Vector3(-1.6,-.6,-1.6),Vector3(3.2,4.,3.2))
 
+# A flag in 24 by 8 fine pieces with its swallow tail cut, points as
+# (0 at the pole to 1 at the tips, -1 below to 1 above). Fills in the triangles.
+static func spread(notch:float,idx:PackedInt32Array)->PackedVector2Array:
+	var out=PackedVector2Array()
+	for i in 25:
+		for j in 9:
+			var v=j*.25-1.
+			out.append(Vector2(i/24.*(1.-notch*(1.-absf(v))),v))
+			if i<24 and j<8:
+				var k=i*9+j
+				# Mirrored halves, so the notch stays even.
+				idx.append_array([k,k+1,k+9,k+1,k+10,k+9] if j<4 else [k,k+1,k+10,k,k+10,k+9])
+	return out
+
 func hoist(key,parent,local,pole,length0,side,up=true):
 	var o=MeshInstance3D.new()
 	o.mesh=cloth
 	o.material_override=paint
-	o.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	o.set_meta("pennon",true)
 	parent.add_child(o)
 	var size=parent.global_transform.basis.get_scale() if parent.is_inside_tree() else parent.transform.basis.get_scale()
@@ -93,13 +104,13 @@ func refresh():
 	for t in c.towers:
 		if !is_instance_valid(t.tower) or t.tower.get_child_count()==0:continue
 		var m=t.tower.get_child(0)
-		want("t"+str(t.p),t.tower,m.transform*Vector3(.0,.925,.0),.55,.80,t.team if t.get("team")!=null else int(t.red))
+		want("t"+str(t.p),t.tower,m.transform*Vector3(.0,.925,.0),.55,.80,t.team if t.get("team")!=null else t.get("dye",int(t.red)))
 	for entry in g.dwellings:
 		if !is_instance_valid(entry.node) or entry.node.get_child_count()==0:continue
-		if entry.p!=w.BASE and entry.p!=w.RED:continue
+		if !entry.p in w.homes:continue
 		want("h"+str(entry.p),entry.node,entry.node.get_child(0).transform*Vector3(.0,.54,.0),1.05,.85,entry.team)
 	# A dye house keeps a small one on its crown, a hut like any other below it.
-	if g.village and (g.village.dyes[0] or g.village.dyes[1]):
+	if g.village and g.village.dyes.any(func(n):return n):
 		for s in g.village.sites:
 			if s.kind!="dyehouse" or s.state!="ready" or s.has("frame_done"):continue
 			var v=g.village.visuals.get(s.id)
@@ -108,7 +119,7 @@ func refresh():
 		var gate=g.gates[i]
 		if !is_instance_valid(gate.node):continue
 		var key="g"+str(i)
-		var side=0 if gate.own==1 else (1 if gate.own==-1 else -1)
+		var side=gate.row if g.shared else (0 if gate.own==1 else (1 if gate.own==-1 else -1))
 		if !flags.has(key) and side<0:continue
 		if !flags.has(key):
 			var spot=Node3D.new()
@@ -122,6 +133,7 @@ func refresh():
 
 # A shrine that changes hands lowers one banner and raises the next.
 func step(dt,instant=false):
+	g.craft.house_cloth().set_shader_parameter("climate",c.state)
 	if !ready:return
 	paint.set_shader_parameter("climate",c.state)
 	wait-=dt

@@ -89,7 +89,7 @@ static func valid(d,data)->bool:
 	for key in ["cool","casts"]:
 		for id in d[key]:
 			if !A.ACTIONS.has(id) or !F.real_number(d[key][id]):return false
-	if !d.train.is_empty() and (d.train.get("role") not in ["guardian","slinger","mender"] or !F.real_number(d.train.get("left"))):return false
+	if !d.train.is_empty() and (d.train.get("role") not in ["guardian","slinger","mender","mage"] or !F.real_number(d.train.get("left"))):return false
 	if d.seen.size()!=2 or d.seen_at.size()!=2 or d.houses.size()>ROOFS:return false
 	for i in 2:
 		if !F.integer(d.seen[i],0,1024) or !F.real_number(d.seen_at[i]):return false
@@ -171,7 +171,7 @@ func step(dt):
 	elif !s.fallen:
 		s.fallen=true
 		s.train={}
-		g.inform("The rival hearth has fallen. No more people will come from it.",5.)
+		g.inform("The enemy hearth has fallen. No more people will come from it.",5.)
 	if g.elapsed<s.next_think:return
 	s.next_think=g.elapsed+.4
 	refresh()
@@ -190,7 +190,7 @@ func _births(dt):
 				g.fx.burst(u.p,g.FIRE,1.32)
 				if g.worship:g.worship.returned(u)
 			else:s.returning=2.
-	elif !g.by_id(s.hero):s.returning=14.
+	elif !g.by_id(s.hero):s.returning=A.RIVAL_RETURN
 	if !s.train.is_empty():
 		s.train.left-=dt
 		if s.train.left<=.0:
@@ -297,6 +297,7 @@ func train():
 	if MIXED or g.free_play:
 		if g.elapsed>150. and roles.get("mender",0)<1+floori(s.folk/14.):id="mender"
 		elif g.elapsed>95. and bows*3<roles.get("guardian",0):id="slinger"
+	if g.elapsed>210. and g.mage.wanted(1,troops.size()):id="mage"
 	# A house that is due comes first, and some Light stays for the Navigator.
 	var keep=0
 	if roofs()<ROOFS and g.elapsed>=PLAN[roofs()] and !building():keep=A.ACTIONS.lodge.light
@@ -598,7 +599,7 @@ func _road(lane)->bool:
 		g.shake.hit("bridge",p)
 		g.mixbus.spot("rise",p,.67,.39)
 		s.bridges+=1
-		g.inform("The rival navigator is raising a crossing.",3.)
+		g.inform("The enemy Navigator is making a land bridge.",3.)
 		return true
 	return false
 

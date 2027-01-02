@@ -9,6 +9,7 @@ const MOTE=preload("res://vigil_mote.gdshader")
 const Hands=preload("res://watchfire.gd").WarmHands
 const Faces=preload("res://vigil_faces.gd")
 const Soil=preload("res://foot_soil.gd")
+const Landmarks=preload("res://net/landmarks.gd")
 # New art drops in by name. The second model is what build 44 already had.
 const ART={
 	"tide":["stonehead","tidestone",1.95,.10,.91,.07],
@@ -38,12 +39,6 @@ var gestures={}
 # What the player has been told once. Not part of the match record.
 var told={}
 var tell_at=0
-const HINTS={
-	"tide":"An old stone with a face. Right-click it with four people and they will kneel.",
-	"weather":"A Weather Stone. Two people on their knees can turn the sky.",
-	"song":"A Song House. Your Navigator can kneel here and learn what it remembers.",
-	"raven":"A Raven Stone. Its hunters attack both sides. Kneel only if you mean it."
-}
 var ring_mat
 var beam_mat
 var card=QuadMesh.new()
@@ -77,10 +72,17 @@ func _free(v):
 		if v.has(key) and is_instance_valid(v[key]):v[key].queue_free()
 
 func tint(side):
+	if g.shared:return GOLD if side<0 else g.tribes.color(side)
 	return GOLD if side<0 else (BLUE if side==0 else RED)
 
+# What the stone itself glows in: gold, or the colour of somebody else who prays.
+func ember(side):
+	if g.shared:return GOLD if side<0 or side==g.me else g.tribes.color(side)
+	return Color("ff5a34") if side==1 else GOLD
+
 func _build(s):
-	var spec=ART[s.kind]
+	var land=Landmarks.art(g,s) if s.kind=="landmark" else []
+	var spec=ART[s.kind] if land.is_empty() else [land[0],land[0],land[1],land[2],land[1],land[2]]
 	var fresh_art=ResourceLoader.exists("res://models/"+spec[0]+".glb")
 	var model=spec[0] if fresh_art else spec[1]
 	var v={"tone":GOLD,"core":GOLD,"lift":.0,"heat":.0,"last":-1}
@@ -182,13 +184,22 @@ func render(dt):
 func _hint():
 	if g.tick_count<tell_at or g.state!="play" or g.front or g.photo or g.elapsed<20.:return
 	tell_at=g.tick_count+40
+	if g.shared and !told.has("early"):
+		# After the goal of the match has been read.
+		if g.elapsed<26. or g.expiry>.0:return
+		told.early=true
+		var line=Landmarks.hint(g) if g.elapsed<150. and g.tribes.alive(g.me) else ""
+		if line!="":
+			g.inform(line,9.)
+			tell_at=g.tick_count+600
+			return
 	for s in o.vigils.stones:
-		if told.has(s.kind) or s.state!="open" or !HINTS.has(s.kind):continue
+		if told.has(s.kind) or s.state!="open" or (s.kind=="needle" and s.get("hint","")!=""):continue
 		for u in g.units:
-			if u.team or u.ship or u.hp<=.0 or u.p.distance_squared_to(s.p)>64.:continue
+			if u.team!=g.me or u.ship or u.hp<=.0 or u.p.distance_squared_to(s.p)>64.:continue
 			told[s.kind]=true
 			tell_at=g.tick_count+400
-			if s.done[0]==0 and o.vigils.at_stone(s.id,0).is_empty():g.inform(HINTS[s.kind],6.)
+			if s.done[g.me]==0 and o.vigils.at_stone(s.id,g.me).is_empty():g.inform(o.vigils.tip(s),8.)
 			return
 
 func _stone(s,v,now,near,dt):
@@ -222,7 +233,9 @@ func _stone(s,v,now,near,dt):
 	v.lift=lerpf(v.lift,share,1.-exp(-dt*5.))
 	v.tone=v.tone.lerp(tint(s.side),1.-exp(-dt*3.))
 	var age=now-s.at*.025
-	var answered=s.done[0]+s.done[1]>0 and s.state!="rising"
+	var times=0
+	for k in s.done:times+=k
+	var answered=times>0 and s.state!="rising"
 	var flare=exp(-1.15*maxf(.0,age-.15))*smoothstep(.0,.15,age) if answered else .0
 	var spent=1. if s.state=="spent" else .0
 	var asleep=.35 if s.rest>0 else 1.
@@ -230,10 +243,10 @@ func _stone(s,v,now,near,dt):
 	# it red. The ring on the ground carries the colour of the side.
 	var c=v.tone.srgb_to_linear()
 	var core=v.core
-	core=core.lerp(Color("ff5a34") if s.side==1 else GOLD,1.-exp(-dt*3.))
+	core=core.lerp(ember(s.side),1.-exp(-dt*3.))
 	v.core=core
 	core=core.srgb_to_linear()
-	var answer=(Color("ff5a34") if s.get("last",0)==1 else GOLD).srgb_to_linear()
+	var answer=ember(s.get("last",0)).srgb_to_linear()
 	v.mesh.set_instance_shader_parameter("heart",Vector4(core.r,core.g,core.b,near*asleep) if flare<.02 else Vector4(answer.r,answer.g,answer.b,near))
 	v.mesh.set_instance_shader_parameter("pulse",Vector4(maxf(v.lift,.34*spent),v.heat,now,flare))
 	ring_mat.set_shader_parameter("snow",g.climate.state.z)
@@ -269,8 +282,8 @@ func _stone(s,v,now,near,dt):
 	if v.beam.visible:
 		v.beam.set_instance_shader_parameter("paint",Vector4(answer.r,answer.g,answer.b,near))
 		v.beam.set_instance_shader_parameter("beam",Vector4(t,.62,19.,float(s.id)))
-	if answered and s.kind in ["tide","song"] and age<3.2 and !v.has("sent"+str(s.done[0]+s.done[1])):
-		v["sent"+str(s.done[0]+s.done[1])]=true
+	if answered and s.kind in ["tide","song","landmark"] and age<3.2 and !v.has("sent"+str(times)):
+		v["sent"+str(times)]=true
 		_send_gift(s,v)
 
 # A gift leaves the stone as a lit globe, hangs a moment over the people who
@@ -278,7 +291,7 @@ func _stone(s,v,now,near,dt):
 func _send_gift(s,v):
 	var node=Node3D.new()
 	add_child(node)
-	var tone=Color(g.fx.casting.STYLE.get(s.gift if s.kind=="tide" else s.teach,"ffd98a"))
+	var tone=Color(g.fx.casting.STYLE.get(s.teach if s.kind=="song" else s.gift,"ffd98a"))
 	var orb=g.fx.flame(node,tone,1.5,1.5,.95)
 	var heart=g.fx.flame(node,Color("fff6df"),.62,.62,1.)
 	var lamp=g.fx.radiance(node,tone,4.6,.0,.0,1.2)
@@ -290,7 +303,8 @@ func _gifts(now):
 		var f=gifts[i]
 		var t=now-f.born
 		var hero=g.leader if !f.side else g.by_id(g.tide.rival.s.hero if g.tide and g.tide.rival else 0)
-		var end=w.spot(g.BASE if !f.side else g.RED,2.2)
+		if g.shared:hero=g.tribes.list[f.side].leader
+		var end=w.spot(g.tribes.list[f.side].home if g.shared else g.BASE if !f.side else g.RED,2.2)
 		if hero and hero.hp>.0 and !hero.ship:end=hero.node.position+w.up(hero.p)*.55
 		var up=f.from.normalized()
 		var hang=f.from+up*(1.5*smoothstep(.25,1.2,t)+.09*sin(t*5.))

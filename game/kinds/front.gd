@@ -43,6 +43,8 @@ func done():return (s().clock&3)==0 and v.front.won()
 func target():return v.front.target()
 func hint():
 	if v.front.wave()==3 and v.front.status()=="Navigator to Crown":return "Bring the Navigator or six of your own fighters to Crown."
+	if v.front.wave()==3 and v.front._row().get("secure",0)>0:return "Crown is nearly ours. Keep the Navigator and your fighters there."
+	if v.front.wave()==3 and v.front._row().has("counter"):return "Attack at the marker and keep the Navigator at Crown."
 	return ""
 func progress():return v.front.status() if v.front.wave() else "To the Oracle"
 func ratio():return maxi(0,v.front.wave()-1)/3.

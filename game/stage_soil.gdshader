@@ -1,5 +1,6 @@
 shader_type spatial;
 render_mode cull_disabled,specular_disabled;
+#include "res://land_air.gdshaderinc"
 // Earth somebody dug and heaped up again: the crumbs of the land's own path
 // texture, darker in the middle, and at the rim it runs out in single clods.
 uniform sampler2D map_riverpath : repeat_enable,filter_linear_mipmap_anisotropic;
@@ -20,4 +21,5 @@ void fragment(){
 	c=mix(c,c*vec3(1.14,1.10,1.04),smoothstep(.55,.8,grit.a));
 	ALBEDO=c;
 	ROUGHNESS=1.;
+	EMISSION+=land_air(VERTEX,VIEW,VIEW_MATRIX);
 }

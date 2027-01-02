@@ -57,7 +57,7 @@ static func night(c)->Dictionary:
 	# The torn sail: it fills and slaps empty again.
 	S.drive(c,kit,func():
 		if is_instance_valid(b.sheet):
-			b.sheet.set_instance_shader_parameter("reef",.42+.20*sin(c.t*5.1)*sin(c.t*1.3)+.07*sin(c.t*17.)))
+			b.sheet.set_instance_shader_parameter("reef",.30+.15*sin(c.t*5.1)*sin(c.t*1.3)+.05*sin(c.t*17.)))
 	return {"kit":kit,"sea":sea,"boat":b,"boy":boy,"ride":ride,"lamps":lamps,"glow":glow,"post":post}
 
 # role, where they are when the picture opens (from the lamps), which way they look.

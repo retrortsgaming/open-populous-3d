@@ -1,5 +1,6 @@
 shader_type spatial;
 render_mode cull_disabled;
+#include "res://land_air.gdshaderinc"
 // Straw laid in courses. UV.x runs round the roof, UV.y down one course.
 uniform vec3 tone : source_color=vec3(.46,.33,.16);
 uniform float frost=0.;
@@ -19,4 +20,5 @@ void fragment(){
 	ALBEDO=mix(c,vec3(.8,.85,.92),frost*smoothstep(.2,.8,straw+UV.y*.3));
 	ROUGHNESS=1.;
 	SPECULAR=.1;
+	EMISSION+=land_air(VERTEX,VIEW,VIEW_MATRIX);
 }

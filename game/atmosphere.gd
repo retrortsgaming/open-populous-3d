@@ -62,6 +62,7 @@ var changed=false
 var centres=PackedVector4Array()
 var axes=PackedVector4Array()
 var frames=PackedVector4Array()
+var dyes=PackedVector3Array() # the sail of the third and fourth tribe, else zero
 var ranges=PackedFloat32Array()
 # The same hulls, once more under the surface.
 var below=preload("res://underwater.gd").new()
@@ -78,16 +79,18 @@ func _init():
 	centres.resize(LIMIT)
 	axes.resize(LIMIT)
 	frames.resize(LIMIT)
+	dyes.resize(LIMIT)
 	ranges.resize(LIMIT)
 	poses.resize(LIMIT)
 	shown.resize(LIMIT)
+const Sailcloth=preload("res://sailcloth.gd")
 func plant(pt:Vector2,scale_value:float):
 	if leaf==null:return
 	var xy=Vector2i((pt*2).round())+Vector2i(256,128)
 	if xy.x<1 or xy.y<1 or xy.x>510 or xy.y>254:return
 	leaf.set_pixelv(xy,Color(clampf(.82*scale_value,0.,1.),0.,0.))
 	changed=true
-func hull(t:Transform3D,red:bool,eye:Vector3,reef=.0,opacity=1.,scenic=false):
+func hull(t:Transform3D,red:bool,eye:Vector3,reef=.0,opacity=1.,scenic=false,dye=Vector3.ZERO):
 	if opacity<.005:return
 	var delta=t.origin-eye
 	var dist=delta.length_squared()
@@ -114,6 +117,7 @@ func hull(t:Transform3D,red:bool,eye:Vector3,reef=.0,opacity=1.,scenic=false):
 	centres.set(index,Vector4(p.x,p.y,p.z,length))
 	axes.set(index,Vector4(r.x,r.y,r.z,t.basis.y.length()*(-1. if red else 1.)))
 	frames.set(index,Vector4(u.x,u.y,u.z,reef))
+	dyes.set(index,dye)
 	ranges.set(index,dist)
 	poses[index]=t
 	shown[index]=opacity
@@ -133,7 +137,7 @@ func reflect_scene(g,extra=null):
 		span=Vector2(dims.x/maxf(1.,dims.y),1.)*fov
 		if extra!=null and extra.visible:hull(extra.global_transform,false,eye)
 		if g.cinema and g.cinema.on_stage():
-			for node in g.cinema.hulls():hull(node.global_transform,false,eye)
+			for node in g.cinema.hulls():hull(node.global_transform,false,eye,Sailcloth.taken_in(node.get_child(0) if node.get_child_count()>0 else null))
 		for boat in g.climate.boats:
 			if boat.get("lost",false) or !boat.node.visible:continue
 			var lens=boat.get("lens")
@@ -146,7 +150,7 @@ func reflect_scene(g,extra=null):
 				if frame==null or !frame.node.visible or !frame.node.get_child_count():continue
 				# The depth-writing cutaway does not change mesh transparency.
 				var cut=g.sight.opacity(frame.sheet) if g.sight else frame.sheet.transparency
-				hull(frame.node.get_child(0).global_transform,c.team!=0,eye,smoothstep(.0,1.,c.reef),1.-cut)
+				hull(frame.node.get_child(0).global_transform,c.team==1,eye,smoothstep(.0,1.,c.reef),1.-cut,false,g.tribes.BANNER[c.team])
 		if g.water!=null:
 			for wreck in g.water.wrecks:
 				if wreck.air or wreck.age>1.66:continue
@@ -155,11 +159,12 @@ func reflect_scene(g,extra=null):
 				var scenic=wreck.island>=0
 				var art=body if scenic else body.get_child(0)
 				var fade=(1.-smoothstep(.1,1.66,wreck.age))*(1.-wreck.get("fade",.0))
-				hull(art.global_transform,wreck.team!=0,eye,wreck.get("reef",.0),fade,scenic)
+				hull(art.global_transform,wreck.team==1,eye,wreck.get("reef",.0),fade,scenic,g.tribes.BANNER[wreck.team])
 	if visible_count>0:
 		sea.set_shader_parameter("hull_core",centres)
 		sea.set_shader_parameter("hull_axis",axes)
 		sea.set_shader_parameter("hull_frame",frames)
+		sea.set_shader_parameter("hull_dye",dyes)
 	if sent!=visible_count:
 		sent=visible_count
 		sea.set_shader_parameter("hull_count",sent)

@@ -31,7 +31,7 @@ func throw(id,p)->bool:
 
 func _land(id,p,from):
 	var r=g.A.ACTIONS[id].radius
-	if g.distance_gain(p)>.35:g.inform("Ember cast   /   "+g.A.ACTIONS[id].title,1.5)
+	if g.distance_gain(p)>.35:g.inform("Enemies cast   /   "+g.A.ACTIONS[id].title,1.5)
 	match id:
 		"firestorm":
 			g.climate.firestorm(p,1)
@@ -85,6 +85,7 @@ func choose(known,density,best,point,near)->bool:
 	if density>=3:
 		if !best.clean:list.append(["miasma",.0,point])
 		if t>600. and !best.ward:list.append(["firestorm",.0,point])
+		if t>420. and !best.ward:list.append(["hornets",.5,point])
 	if density>=4 and t>560.:
 		list.append(["caldera",.5,point])
 		list.append(["earthquake",.5,point])

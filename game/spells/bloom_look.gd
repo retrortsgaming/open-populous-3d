@@ -9,6 +9,8 @@ var field
 var mat
 var k
 var held=[]   # [person, band slot]
+var roots=[]  # every shoot: [place, axes at full size, size, height it stands at]
+var soil=0    # globe.gd counts every change of the ground
 
 func windup(kit,c):
 	kit.mark("lush",c.p,c.p.x,Vector2.ONE*c_r(kit)*2.15,c.seconds+3.,c.seconds,2.6,Color.WHITE,.7)
@@ -46,15 +48,15 @@ func setup(kit,c):
 		var d=r*kit.rnd(.90,1.) if wreath else r*.84*sqrt((i/8+.5)*8./n)
 		var q=c.p+Vector2.from_angle(i*2.39996 if wreath else (i/8)*2.39996)*d+kit.disc(.10 if wreath else .34)
 		var s=kit.rnd(.24,.40)*(1.3 if i%8==1 else 1.)
-		if kit.w.altitude(q)<.12:s=.001
-		var b=(kit.w.frame(q)*Basis(Vector3.UP,kit.rng.randf()*TAU)).scaled(Vector3.ONE*s)
-		mm.set_instance_transform(i,Transform3D(b,kit.at(q,-.01)))
+		roots.append([q,kit.w.frame(q)*Basis(Vector3.UP,kit.rng.randf()*TAU),s,INF])
+		seat(mm,i)
 		mm.set_instance_custom_data(i,Color(kit.now+.05+d*.06+kit.rng.randf()*.12,84.+kit.rng.randf()*7.,kit.rng.randf(),s))
 		var tint=Color(TINTS[posmod(int(q.x*.9)+int(q.y*.7),TINTS.size())]) if kit.rng.randf()<.7 else Color(TINTS[kit.rng.randi()%TINTS.size()])
 		tint=tint.srgb_to_linear()
 		# Two in five carry a blossom, the rest is long grass around them.
 		tint.a=kit.rnd(.42,.72) if kit.rng.randf()<(.85 if wreath else kit.knob("flowers",.42)) else .0
 		mm.set_instance_color(i,tint)
+	soil=kit.w.soil
 	field.multimesh=mm
 	mat=ShaderMaterial.new()
 	mat.shader=PLANTS
@@ -87,6 +89,20 @@ func setup(kit,c):
 		# Two green bands wind up the body and go along with it.
 		held.append([u,kit.coil(kit.at(q),.42,.80,1.5,1.35,.050,Color(.34,1.25,.24),1.,.75,.04+.10*q.distance_to(c.p)/r)])
 		for j in 5:kit.card(kit.GLOW,kit.at(q+kit.disc(.18),.05+j*.08),kit.dir(q,kit.disc(.12),.95),.11,.06,1.1,Color(.95,1.25,.28),.95,.6,.0,.0,.0,.1+j*.09)
+
+# The ground can move under them: another spell, or the bed of a story scene.
+func reseat():
+	if !is_instance_valid(field) or soil==k.w.soil:return
+	soil=k.w.soil
+	for i in roots.size():seat(field.multimesh,i)
+
+func seat(mm,i:int):
+	var o=roots[i]
+	var h:float=k.w.altitude(o[0])
+	if absf(h-o[3])<.004:return
+	o[3]=h
+	# Nothing of it grows in the water.
+	mm.set_instance_transform(i,Transform3D(o[1].scaled(Vector3.ONE*(o[2] if h>=.12 else .001)),k.at(o[0],-.01)))
 
 func step(age,_dt):
 	if age<1.5:

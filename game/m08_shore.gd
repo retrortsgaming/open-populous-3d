@@ -12,17 +12,123 @@ const FACES=[Vector2(.17,.985),Vector2(-.12,.993),Vector2(.12,.993)]
 const OLD_CELLS=[Vector2(19.5,20.5),Vector2(32.,1.5),Vector2(49.5,.5)]
 # Where a crew steps into its boats, and where the boats wait.
 const DOCKS=[Vector2(22.,22.5),Vector2(32.5,4.2),Vector2(52.,3.)]
-const BERTHS=[Vector2(24.2,22.6),Vector2(34.,6.8),Vector2(54.,6.4)]
-const NARROWS=[Vector2(31,15),Vector2(28.5,18.2),Vector2(25.8,20.),Vector2(24.3,22.2),Vector2(24.,24.5),Vector2(23.6,26.4),Vector2(24.,28.4),Vector2(24.,31.),Vector2(20.,35.5)]
-const PATHS=[
-	[Vector2(24.2,22.6),Vector2(24.,24.5),Vector2(23.6,26.4),Vector2(24.,28.4),Vector2(24.,31.),Vector2(20.,35.5),Vector2(4.,38.)],
-	[Vector2(34.,6.8),Vector2(33.,11.),Vector2(31,15),Vector2(28.5,18.2),Vector2(25.8,20.),Vector2(24.3,22.2),Vector2(24.,24.5),Vector2(23.6,26.4),Vector2(24.,28.4),Vector2(24.,31.),Vector2(20.,35.5),Vector2(4.,38.)],
-	[Vector2(54.,6.4),Vector2(46.,9.),Vector2(38.,12.5),Vector2(31,15),Vector2(28.5,18.2),Vector2(25.8,20.),Vector2(24.3,22.2),Vector2(24.,24.5),Vector2(23.6,26.4),Vector2(24.,28.4),Vector2(24.,31.),Vector2(20.,35.5),Vector2(4.,38.)]
+const BERTHS=[Vector2(23.5,25.8),Vector2(34.4,7.6),Vector2(49.8,9.2)]
+# Every way ends in the same water: past the point below the bell, through the
+# strait where it is deepest, and out into the open sea.
+const TRUNK=[Vector2(31.6,13.6),Vector2(31.24,14.73),Vector2(30.24,16.93),Vector2(29.95,17.35),Vector2(26.63,19.52),Vector2(26.08,19.86),Vector2(24.5,20.81),Vector2(23.87,21.43),Vector2(23.84,23.28),Vector2(23.45,25.8),Vector2(23.7,27.6),Vector2(23.8,29.4),Vector2(23.4,31.6),Vector2(20.4,35.2),Vector2(13.,38.2),Vector2(3.,39.),Vector2(-14.,38.5)]
+# Out here nobody can stop a boat any more.
+const GATE=Vector2(20.4,35.2)
+# From each berth of the second and third mooring to the beginning of the trunk.
+# In the order in which they leave: nobody has to pass in front of another.
+const LEADS=[
+	[[Vector2(31.9,8.6),Vector2(32.,10.6)],[Vector2(34.4,7.6),Vector2(33.9,10.),Vector2(32.86,12.2)],[Vector2(36.9,6.9),Vector2(36.4,9.3),Vector2(34.24,12.2)],[Vector2(39.4,6.7),Vector2(38.9,9.1),Vector2(35.6,12.2)]],
+	[[Vector2(49.4,6.7),Vector2(45.8,7.6),Vector2(41.,10.6),Vector2(35.,12.)],[Vector2(49.8,9.2),Vector2(46.2,10.1),Vector2(41.,10.6),Vector2(35.,12.)],[Vector2(54.6,6.5),Vector2(51.,7.4),Vector2(45.4,9.6),Vector2(41.,10.6),Vector2(35.,12.)],[Vector2(55.,9.),Vector2(51.4,9.9),Vector2(45.4,9.6),Vector2(41.,10.6),Vector2(35.,12.)]]
 ]
-const RAFT=[Vector2(44.,17.),Vector2(36.,16.4),Vector2(31.7,15.7),Vector2(29.1,17.9),Vector2(25.8,20.),Vector2(24.3,22.2),Vector2(24.,24.5),Vector2(23.6,26.4),Vector2(24.,28.4),Vector2(24.,31.),Vector2(27.,37.)]
+const NARROWS=[Vector2(31.24,14.73),Vector2(30.,17.3),Vector2(28.3,18.4),Vector2(26.4,19.7),Vector2(24.2,21.4),Vector2(23.8,23.5),Vector2(23.5,25.8),Vector2(23.8,29.4),Vector2(23.4,31.6),Vector2(20.4,35.2)]
+# Two burning rafts. The first drifts along the island and sinks under the bell,
+# the second drifts across the way out.
+const RAFTS=[
+	[Vector2(46.,17.3),Vector2(41.5,17.1),Vector2(36.5,17.),Vector2(33.4,16.9),Vector2(31.5,16.2),Vector2(30.4,15.4)],
+	[Vector2(39.,35.2),Vector2(33.,34.9),Vector2(28.,34.2),Vector2(24.,32.9),Vector2(19.4,31.9)]
+]
+# The rounds of the two red skiffs. They never touch the way of the boats.
+const ROUNDS=[
+	[Vector2(60,14.5),Vector2(52,15.),Vector2(44,15.1),Vector2(39.5,14.7),Vector2(36.9,14.9),Vector2(37.3,16.3),Vector2(41,16.7),Vector2(47,17.8),Vector2(54,19.),Vector2(60,18.)],
+	[Vector2(41,36.6),Vector2(34,36.6),Vector2(28.2,34.9),Vector2(25.8,35.8),Vector2(26.6,37.6),Vector2(30,39.8),Vector2(36,41),Vector2(42,40)]
+]
+# Metres along each round where she lies off, far from everybody.
+const AWAY=[39.5,14.5]
+# The pilot's men lie here, off everybody's way, until they are needed.
+const STATION=[Vector2(30.5,31.7),Vector2(1.,.12)]
 # Where the keeper is taken off, on the point below the bell.
 const STEP=Vector2(29.,13.5)
-const SPEED=1.3
+const SPEED=1.5
+const EARTH=232./TAU   # the radius of this island's sea
+
+# --- ways over the water ------------------------------------------------------------
+# On a ball a metre is more of the chart the farther north it is. Every way is
+# rounded once and measured in real metres: {"p":points,"d":metres,"long","ring"}.
+static var ways={}
+
+static func metres(a:Vector2,b:Vector2)->float:
+	return Vector2((b.x-a.x)*cos((a.y+b.y)*.5/EARTH),b.y-a.y).length()
+
+static func rounded(points:Array,ring:bool)->Dictionary:
+	var line=points
+	for turn in 3:
+		var next=[] if ring else [line[0]]
+		for i in range(0 if ring else 1,line.size()):
+			var a:Vector2=line[i-1]
+			var b:Vector2=line[i]
+			if ring or i>1:next.append(a.lerp(b,.25))
+			if ring or i<line.size()-1:next.append(a.lerp(b,.75))
+		if !ring:next.append(line[-1])
+		line=next
+	if ring:line.append(line[0])
+	var p=PackedVector2Array([line[0]])
+	var d=PackedFloat32Array([0.])
+	for i in range(1,line.size()):
+		var far=metres(line[i-1],line[i])
+		var n=maxi(1,int(far*4.))
+		for k in range(1,n+1):
+			p.append(line[i-1].lerp(line[i],float(k)/n))
+			d.append(d[-1]+far/n)
+	return {"p":p,"d":d,"long":d[-1],"ring":ring}
+
+static func at(line:Dictionary,d:float)->Vector2:
+	d=fposmod(d,line.long) if line.ring else clampf(d,0.,line.long)
+	var i=clampi(line.d.bsearch(d),1,line.d.size()-1)
+	return line.p[i-1].lerp(line.p[i],clampf((d-line.d[i-1])/maxf(.0001,line.d[i]-line.d[i-1]),0.,1.))
+
+# [place, heading], the heading as it is seen on the ball.
+static func pose(line:Dictionary,d:float)->Array:
+	var a=at(line,d-.6)
+	var b=at(line,d+.6)
+	return [at(line,d),Vector2((b.x-a.x)*cos((a.y+b.y)*.5/EARTH),b.y-a.y).normalized()]
+
+# How far along it a way comes nearest to p.
+static func nearest(line:Dictionary,p:Vector2)->float:
+	var best=INF
+	var found=0.
+	for i in line.p.size():
+		var far=metres(line.p[i],p)
+		if far<best:
+			best=far
+			found=line.d[i]
+	return found
+
+static func way(kind:String,i:int=0,k:int=0)->Dictionary:
+	var key="%s%d%d"%[kind,i,k]
+	if !ways.has(key):
+		match kind:
+			"trunk":ways[key]=rounded(TRUNK,false)
+			"lead":ways[key]=rounded(LEADS[i-1][k]+TRUNK,false)
+			"raft":ways[key]=rounded(RAFTS[i],false)
+			"round":ways[key]=rounded(ROUNDS[i],true)
+		if kind in ["trunk","lead"]:ways[key].gate=nearest(ways[key],GATE)
+	return ways[key]
+
+# The first four lie one behind the other in the strait itself, nearly a metre
+# of water between them. Metres along the trunk.
+const QUEUE=[19.4,14.8,10.2,5.6]
+static func lane(i:int,k:int)->Dictionary:
+	return way("trunk") if i==0 else way("lead",i,k)
+static func start(i:int,k:int)->float:return QUEUE[k] if i==0 else 0.
+# Metres from the berth until nobody can stop her any more.
+static func to_gate(i:int,k:int)->float:return lane(i,k).gate-start(i,k)
+static func to_end(i:int,k:int)->float:return lane(i,k).long-start(i,k)
+# Boat k of mooring i once it has made good d metres: [p, heading].
+static func under_way(i:int,k:int,d:float)->Array:return pose(lane(i,k),start(i,k)+d)
+static func moored(i:int,k:int)->Array:return under_way(i,k,0.)
+
+# What lies on this sea before the boats sail: [p, heading, red, lamp, sunk].
+static func lying(v,lamps:Array)->Array:
+	var list=[]
+	for i in 3:
+		for k in 4:list.append(moored(i,k)+[false,lamps[i],.0])
+	for i in 2:list.append(pose(way("round",i),AWAY[i])+[true,1.1,.0])
+	if v.state.memory.get("saved5","both") in ["men","both"]:list.append(STATION+[false,.4,.0])
+	return list
 
 # Pictures are skipped without a screen, unless a test asks for them.
 static var paint_anyway=false
@@ -53,48 +159,6 @@ static func beside_posts(v):
 			var to=u.p+(away/d if d>.01 else Vector2.RIGHT)*minf(.02,CLEAR-d)
 			if v.w.passable(to):u.p=to
 			break
-
-# The first mooring is a narrow creek: its four hulls, 3.7 m long, lie bow to
-# stern with a hand of water between them, the first one off its mouth.
-const QUEUE=[13.3,9.4,5.5,1.6]
-const SPREAD=30.   # metres under way until they have fallen in
-static func quay():
-	var way=[Vector2(24.55,19.7)]
-	way.append_array(PATHS[0])
-	return way
-
-# Boat k of mooring i once it has made good d metres. It leaves from where
-# it lay and falls in with the others within a few lengths.
-static func under_way(i,k,d):
-	if i==0:
-		var head=quay()[0].distance_to(quay()[1])
-		return along(quay(),head+d+(QUEUE[k]-head)*maxf(0.,1.-d/SPREAD))
-	var at=along(PATHS[i],d)
-	var off=(moored(i,k)[0]-PATHS[i][0])*maxf(0.,1.-d/6.)
-	return [at[0]+off,at[1]]
-
-# The k-th hull at mooring i: [p, heading].
-static func moored(i,k):
-	var way=PATHS[i][1]-PATHS[i][0]
-	var dir=way.normalized()
-	if i==0:return along(quay(),QUEUE[k])
-	return [BERTHS[i]+dir.orthogonal()*(1.9*(k-1.5))+dir.orthogonal()*[0.,1.1,.6][i],dir]
-
-static func length(path):
-	var d=0.
-	for i in range(1,path.size()):d+=path[i-1].distance_to(path[i])
-	return d
-
-static func along(path,d):
-	for i in range(1,path.size()):
-		var leg=path[i-1].distance_to(path[i])
-		if d<=leg:return [path[i-1].lerp(path[i],clampf(d/leg,0.,1.)),path[i]-path[i-1]]
-		d-=leg
-	return [path[-1],path[-1]-path[-2]]
-
-# How far along its way a boat has to be before nobody can stop it.
-static func clear_at(path):
-	return length(path)-path[-1].distance_to(path[-2])
 
 # --- the bell keeper --------------------------------------------------------------
 static func keeper(v,p=null):
@@ -167,6 +231,7 @@ static func paint(color,rough=.86,metal=0.,glow=null,power=0.):
 		m.emission_enabled=true
 		m.emission=glow
 		m.emission_energy_multiplier=power
+	else:preload("res://land_coat.gd").over(m)
 	return m
 
 static func rod(low,high,tall,sides=8):

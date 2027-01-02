@@ -11,8 +11,8 @@ on:
       mac:
         description: "The Mac that tests the build."
         type: choice
-        options: [macos-15, macos-15-intel]
-        default: macos-15
+        options: [macos-15-intel, macos-15]
+        default: macos-15-intel
       mac_library:
         description: "Run whose compiled macOS library is used again, when native/ has not changed. Empty: compile it."
         default: ""
@@ -34,7 +34,7 @@ jobs:
         include:
           - {os: windows-2022, name: windows}
           - {os: ubuntu-22.04, name: linux}
-          - {os: "${{ inputs.mac_library && 'ubuntu-24.04' || 'macos-15' }}", name: macos}
+          - {os: "${{ inputs.mac_library && 'ubuntu-24.04' || 'macos-15-intel' }}", name: macos}
     runs-on: ${{ matrix.os }}
     permissions: {contents: read, actions: read}
     steps:
@@ -108,7 +108,7 @@ jobs:
         include:
           - {os: windows-2022, name: windows}
           - {os: ubuntu-24.04, name: linux}
-          - {os: "${{ inputs.mac || 'macos-15' }}", name: macos}
+          - {os: "${{ inputs.mac || 'macos-15-intel' }}", name: macos}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 45
     steps:

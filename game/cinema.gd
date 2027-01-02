@@ -236,6 +236,7 @@ func chain(ids:Array,finished:Callable=Callable(),wait_before:float=.0):
 				paused_tweens.append(tw)
 		g.board.process_mode=Node.PROCESS_MODE_DISABLED
 	g.armed=""
+	if g.marks:g.marks.glow.drop()
 	g.drag=null
 	g.rotating=false
 	g.hud.visible=false
@@ -1295,6 +1296,7 @@ func air(dt:float):
 	var kept_time=g.elapsed
 	g.elapsed=kept_time+t
 	cl.update(dt)
+	cl.falling(dt)
 	g.elapsed=kept_time
 	Way.ground(self)
 	w.sea_mat.set_shader_parameter("clock",w.phase+t)
@@ -2039,7 +2041,7 @@ func boat(p:Vector2,dir:Vector2=Vector2.RIGHT,extra:Dictionary={}):
 	art.transform=Transform3D(Basis.IDENTITY.scaled(Vector3(1.94,1.71,2.5)*extra.get("size",1.)),Vector3.ZERO)
 	b.hull=art
 	b.sheet=art.get_child(0)
-	b.sheet.set_instance_shader_parameter("reef",1.-extra.get("sail",1.))
+	Sailcloth.show(b.sheet,extra.get("sail",1.))
 	if g.fleet:
 		g.fleet.art.prepare()
 		# As big as the boat it steers, or it hangs in the air behind a small one.
@@ -2111,6 +2113,7 @@ func sail(b,to:Vector2,secs:float=8.,ease:String="inout"):
 		if fast:b.heading=goal
 		elif w.altitude(to)>-.3:effect("boat_ground",b.p,.55,1.)
 
+const Sailcloth=preload("res://sailcloth.gd")
 func hulls()->Array:
 	return boats.map(func(b):return b.hull)
 

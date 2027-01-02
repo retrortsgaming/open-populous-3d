@@ -45,6 +45,7 @@ var phase=0.
 var woods=[]
 var bilge=preload("res://bilge.gd").new()
 const ReefWeights=preload("res://reef_weights.gd")
+const Sailcloth=preload("res://sailcloth.gd")
 var reef_mesh:ArrayMesh
 var embers_time=0.
 const Air=preload("res://atmosphere.gd")
@@ -89,7 +90,11 @@ func _init(game):
 func draw_asset(kind,p,scale0,angle=0.,red=false,sink=.09,wide=1.):
 	var o=g.asset(kind)
 	add_child(o)
-	var key=kind+str(red)
+	# red: true and false, or the row of a tribe.
+	var side=int(red)
+	red=side==1
+	# "air2" is the ash of cloud().
+	var key=kind+(str(red) if side<2 else "_%d"%side)
 	var m=o.get_child(0)
 	if !materials.has(key):
 		var mat=ShaderMaterial.new()
@@ -101,14 +106,27 @@ func draw_asset(kind,p,scale0,angle=0.,red=false,sink=.09,wide=1.):
 		mat.set_shader_parameter("lived",kind=="longhouse" and Looks.on("lived_in"))
 		mat.set_shader_parameter("hull",red)
 		mat.set_shader_parameter("red",red)
+		if side>1:mat.set_shader_parameter("banner",g.tribes.BANNER[side])
 		materials[key]=mat
 	if kind=="oak" and Looks.on("groves"):
 		if !materials.has("leafy"):materials.leafy=w.Groves.paint(0,w.Groves.OAK,m.get_active_material(0).albedo_texture)
 		m.mesh=w.Groves.OAK
 		m.material_override=materials.leafy
+		if !w.match_map.is_empty():
+			materials.leafy.set_shader_parameter("turning",w.match_map.country.get("turning",.0))
+			if w.match_map.country.get("trees","")=="fir":
+				if !materials.has("fir"):materials.fir=w.Groves.paint(1,w.Groves.FIR)
+				m.mesh=w.Groves.FIR
+				m.material_override=materials.fir
 	else:m.material_override=materials[key]
 	if kind=="skiff":
-		if !reef_mesh:reef_mesh=ReefWeights.build(m.mesh)
+		if !reef_mesh:
+			reef_mesh=ReefWeights.build(m.mesh)
+			if Looks.on("furled_sails"):
+				var cloth=Sailcloth.weave(reef_mesh)
+				if cloth!=reef_mesh:
+					reef_mesh=cloth
+					reef_mesh.set_meta("furls",true)
 		m.mesh=reef_mesh
 		bilge.install(m)
 	m.position.y=-m.get_aabb().position.y-sink
@@ -250,7 +268,8 @@ func lookout(p,red=false,reserve=true):
 	t.lamp.position.y=-1.42
 	t.lamp.omni_range=6.9
 	t.lamp.omni_attenuation=1.73
-	t["red"]=red
+	t["red"]=int(red)==1
+	if g.shared:t["dye"]=int(red)
 	t["clock"]=.025*(68+posmod(roundi(p.x*53.+p.y*137.),85))
 	t["gate"]=-1
 	for j in g.gates.size():
@@ -270,7 +289,7 @@ func fence(p,bearing,count,level=false):
 				g.outposts.next+=1
 				continue
 			var panel=draw_asset("stockade",point,.37,-bearing,false,.115,1.36)
-			g.outposts.register(panel,point,"stockade",.37,-bearing,int(point.distance_to(w.RED)<point.distance_to(w.BASE)),false)
+			g.outposts.register(panel,point,"stockade",.37,-bearing,g.tribes.nearest(point),false)
 func _steep(p,along)->bool:
 	var low=INF
 	var high=-INF
@@ -283,8 +302,9 @@ func _steep(p,along)->bool:
 	return high-low>.5 or m[0]>.22 or m[1]>.28 or m[2]>23.
 # Preserve the design point as a stable identity across old saves. A
 # gate can change hands and a home guard can die and be replaced.
-func seed_guard(anchor,off,near,far,red=false):
+func seed_guard(anchor,off,near,far,red=false,town=null):
 	var avoid=[w.BASE+Vector2(-5.3,-1.9),w.BASE+Vector2(-3.89,3.46),w.RED+Vector2(4,4),w.GATES[0]+Vector2(-4.4,1.6)]
+	if town:avoid=town.oaks.duplicate()
 	for o in woods:
 		if o.p.distance_to(anchor)<far+1.1:avoid.append(o.p)
 	var p=w.watch_plot(anchor,off,near,far,avoid)
@@ -294,10 +314,18 @@ func seed_guard(anchor,off,near,far,red=false):
 	post.anchor=anchor
 	post.district=Vector2(near,far)
 
+# The two yard lamps and the oaks of one tribe on a shared map. No lodge, tower
+# or fence stands there at the start.
+func _town(town:Dictionary):
+	for i in 2:lamp(town.lamps[i],.11,[.98,1.07][i])
+	for q in town.oaks:
+		if w.altitude(q)>.62:draw_asset("oak",q,1.35,.25)
+
 func setup():
 	var peaceful=g.stage_index in [0,1]
-
-	for red in [false,true]:
+	if !w.match_map.is_empty():
+		for t in g.tribes.list:_town(g.town_of(t.row))
+	for red in ([false,true] if w.match_map.is_empty() else []):
 		var base=w.RED if red else w.BASE
 		# Panels are .944 apart. Two rows of one yard share their corner post: no
 		# row runs on past it, none crosses another, none runs into a hut (the
@@ -320,11 +348,12 @@ func setup():
 		var chimney=lamp(cottage,1.58*(.82 if red else 1.045),.78,false)
 		chimney.eave=6 if red else 2
 		chimney.old_chimney=base+Vector2(-3.,-.81)
-	for p in (w.GATES+[w.CROWN,w.REACH] if g.expedition else w.GATES):
+	for p in (w.GATES+[w.CROWN,w.REACH] if g.expedition and w.match_map.is_empty() else w.GATES):
 		for side in [-1,1]:
 			lamp(p+Vector2(side*.86,.91),.37,1.)
 		var b=p+Vector2(-3.,-2.)
-		if !peaceful and w.altitude(b)>.48:seed_guard(p,b-p,2.46,4.14,true)
+		# On a shared map the gates belong to nobody.
+		if w.match_map.is_empty() and !peaceful and w.altitude(b)>.48:seed_guard(p,b-p,2.46,4.14,true)
 	# The two cut banks preserve the old ferry's moorings and tide marks.
 	var ferry=preload("res://crossing_relics.gd").new()
 	for i in 2:
@@ -349,14 +378,14 @@ func setup():
 	w.block(p+Vector2(3.,-2.8),1.25)
 	relic=g.fx.make(g.fx.beam,Color(1.6,.68,.13))
 	relic.scale=Vector3.ONE*.32
-	seed_guard(p,Vector2(-3.5,-1.7),2.6,4.55)
+	if w.match_map.is_empty():seed_guard(p,Vector2(-3.5,-1.7),2.6,4.55)
 	var island_hall=draw_asset("longhouse",p+Vector2(3.,-2.8),1.32,-.4)
-	g.outposts.register(island_hall,p+Vector2(3.,-2.8),"hall",1.32,-.4,1)
+	g.outposts.register(island_hall,p+Vector2(3.,-2.8),"hall",1.32,-.4,1 if w.match_map.is_empty() else -1)
 	lamp(p+Vector2(0,1.64),.25,1.16)
 	for j in 17:
 		var q=p+Vector2.from_angle(j*2.4)*rng.randf_range(4.7,7.3)
 		if w.altitude(q)>.56:draw_asset("oak",q,rng.randf_range(.62,1.02),rng.randf_range(-1.,1.))
-	for q in [w.BASE+Vector2(-5.3,-1.9),w.BASE+Vector2(-3.89,3.46),w.RED+Vector2(4,4),w.GATES[0]+Vector2(-4.4,1.6)]:
+	for q in ([w.BASE+Vector2(-5.3,-1.9),w.BASE+Vector2(-3.89,3.46),w.RED+Vector2(4,4),w.GATES[0]+Vector2(-4.4,1.6)] if w.match_map.is_empty() else []):
 		if w.altitude(q)>.62:draw_asset("oak",q,1.35,.25)
 	for k in 3:
 		var angle=1.1+k*.34
@@ -402,7 +431,17 @@ func setup():
 		o.position=Vector3(sin(i)*.67,.51,cos(i)*.67)
 		fumes.append(o)
 	rain=cloud(0,2550,self)
-	snow=cloud(1,1510,self)
+	# Slow snow needs more of it to read as a snowfall. Its flakes are rounder than they
+	# need to be as beads: with a third of the faces all of them cost what the few did.
+	snow=cloud(1,1510 if !Looks.on("calm_snow") else 7000,self)
+	if Looks.on("calm_snow"):
+		var speck=SphereMesh.new()
+		speck.radius=g.fx.bead.radius
+		speck.height=g.fx.bead.height
+		speck.radial_segments=8
+		speck.rings=2
+		snow.multimesh.mesh=speck
+	materials.air1.set_shader_parameter("hasty",!Looks.on("calm_snow"))
 	homes=preload("res://homes.gd").new(self)
 	yard_air=preload("res://yard_air.gd").new(self)
 	pennons=preload("res://pennons.gd").new(self)
@@ -477,12 +516,16 @@ func strike(p):
 	return false
 func cycle():
 	override_weather=(override_weather+1)%mode_names.size()
-	g.inform("Sky   /   "+mode_names[override_weather]+"      N   Next",3.3)
+	var title=mode_names[override_weather]
+	# The day of a match goes on for everybody. Another sky is only a picture on this screen.
+	if !w.match_map.is_empty():title=("The day of this match" if !override_weather else title+", on your screen only")
+	g.inform("Sky   /   "+title+"      N   Next",3.3)
 # A date always names the same season, even immediately after a load.
 # The falling dry and snow envelopes have a short gap before the next peak.
 func season_name(t):
 	if override_weather:return mode_names[override_weather]
 	if g.mission and !g.front and g.mission.sky()!=null:return g.mission.tale.hour()
+	if !w.match_map.is_empty() and !g.front:return w.SharedMaps.hour_word(w.match_map,match_time())
 	var year=fposmod(t,576.)
 	if year<141. or year>=561.:return "Summer"
 	if year<254.:return "Dry season"
@@ -492,12 +535,36 @@ func season_name(t):
 	return "Spring"
 # A story scene paints its own hour. Null during every ordinary battle.
 var scene_mood=null
+# allow_forced: with the weather this player chose with N. In a match with others
+# rules must not ask for that.
+# The weather for rules. The maps of a match differ only for the eye: no rain puts
+# out a fire there, no snow wakes the wolves, whatever falls from the sky.
+func law(t,allow_forced=true):
+	if !w.match_map.is_empty() and !g.front:return w.SharedMaps.LAW
+	return targets(t,allow_forced)
+# How long a match runs: its ticks, the same on every PC, and the part of the next one
+# that this picture has already seen, so that the light never moves in steps.
+var day_shift=.0          # tests look at other hours with it
+func match_time()->float:return g.tick_count*.025+clampf(g.step_bank,.0,.025)+day_shift
+var day_at=-1.
+var day_now={}
+# The light of the map of a match at this moment, null everywhere else and under a sky of one's own (N).
+func hour():
+	if w.match_map.is_empty() or g.front or override_weather or scene_mood!=null:return null
+	return match_day()
+func match_day()->Dictionary:
+	var t=match_time()
+	if t!=day_at or day_now.is_empty():
+		day_at=t
+		day_now=w.SharedMaps.day(w.match_map,t)
+	return day_now
 func targets(t,allow_forced=true):
 	if scene_mood!=null:return scene_mood
 	if allow_forced and override_weather>0:return forced[override_weather]
 	if g.mission and !g.front:
 		var told=g.mission.sky()
 		if told!=null:return told
+	if !w.match_map.is_empty() and !g.front:return w.SharedMaps.sky(w.match_map,t,match_day())
 	var year=fposmod(t,576.)
 	var cycle0=fposmod(t,144.)
 	var day=cos((cycle0-12.)*TAU/144.)
@@ -564,6 +631,14 @@ func air_light(amb,focus,t,near,wet,frost,night,fire):
 		var first=dusk*(smoothstep(80.,92.,fposmod(t,144.)))
 		var lie=(.05+.20*first+.16*dusk+.60*night+.22*frost)*(1.-.45*wet)*(1.-.8*fire)
 		bank_shade.set_shader_parameter("mist",Vector3(lie,(.01+.03*first+.16*night+.22*frost+.03*dusk)*(1.-.7*wet),night)*Vector3(weight,weight,1.))
+		var air=hour()
+		if air!=null:
+			first=dusk*air.dawn
+			# The sun burns it away: gone two minutes into the morning, back before the next one.
+			var clock=fposmod(match_time()*w.SharedMaps.PACE,w.SharedMaps.ROUND)
+			var early=air.mist*(1.-smoothstep(75.,190.,clock)*(1.-smoothstep(820.,920.,clock)))
+			lie=(.05+.20*first+.10*dusk+.30*night+.16*frost+.45*early)*(1.-.45*wet)*(1.-.8*fire)
+			bank_shade.set_shader_parameter("mist",Vector3(lie,(.01+.03*first+.10*night+.12*frost+.03*dusk+.12*early)*(1.-.7*wet),night)*Vector3(weight,weight,1.))
 		if grade:
 			tint=grade.now.veil.linear_to_srgb().lerp(Color.WHITE,.25).lerp(Color("#8ea6e2"),.8*night)
 			amb.volumetric_fog_albedo=tint
@@ -584,7 +659,21 @@ func balloon_way()->Array:
 	return [balloon_round(g.elapsed),balloon_round(g.elapsed+6.)]
 
 func update(dt,instant=false):
+	light(dt,instant)
+	things(dt,instant)
+
+# Sun, sky, haze and every colour of the light. The sun hangs over the place the camera looks at,
+# on a planet this small: two metres of a pan turn it by almost three degrees. So this runs with
+# every picture. When it ran with every second one, as things() may, all shade on the ground
+# jumped behind the camera, worst under a low sun.
+const LOW_BLUR=1.85
+var rise=.758
+var shade=1.
+var moon=.0
+func light(dt,instant=false):
 	var t=g.flytime if g.front else g.elapsed
+	# The part of the next tick that this picture already shows. Clouds and sun drift evenly with it.
+	if g.state=="play" and !g.front:t+=clampf(g.step_bank,.0,.025)
 	var p=w.coords(g.cam.position.normalized())
 	var focus=w.coords(g.cam.position-g.cam.global_basis.z*g.distance) if g.front else g.centre
 	if g.front:focus=w.coords(g.cam.position-g.cam.global_basis.z*19.)
@@ -640,12 +729,30 @@ func update(dt,instant=false):
 	var east=light_frame.x
 	# One moving source for shadows, glints, the sky and transmitted light.
 	var climb=.758-.626*dusk+.16*night
+	var here=hour()
+	var sway=.094*sin(ang)
+	# Over a match the sun goes down for good and the moon takes over high up, while no light
+	# comes from either (shared_maps.gd day()). Elsewhere the day is as it always was.
+	if here!=null:climb=here.rise
+	if !w.match_map.is_empty() and !g.front:
+		sway=.094*sin(match_time()*TAU/w.SharedMaps.ROUND)
+	rise=lerpf(rise,climb,k)
+	shade=lerpf(shade,here.shade if here!=null else 1.,k)
+	moon=lerpf(moon,here.moon if here!=null else .0,k)
+	if !w.match_map.is_empty() and !g.front:climb=rise
+	g.sun.light_energy*=lerpf(.72,1.,shade)
+	g.sun.shadow_opacity*=shade
+	# Under a low sun one dot of the shadow picture is stretched over a hand's breadth of ground.
+	# With every step of a pan its hard edge jumped from dot to dot, so the shade seemed to tremble.
+	# A softer edge glides.
+	g.sun.shadow_blur=g.settings.video.sun_blur*lerpf(LOW_BLUR,1.,smoothstep(.18,.60,climb))
+	amb.ambient_light_energy+=.10*(1.-shade)
 	if grade:
 		grade.resolve(self,fire,t)
 		climb=grade.now.rise
 	var away=outside.level() if outside else 0.
 	if away>.0:climb=lerpf(climb,lerpf(.60,-1.35,smoothstep(.2,.9,night)),away)
-	var star=(light_frame*Vector3(-.476-.094*sin(ang),climb,-.89)).normalized()
+	var star=(light_frame*Vector3(-.476-sway,climb,-.89)).normalized()
 	var ray=-star
 	g.sun.look_at(ray,east if abs(ray.y)>.98 else Vector3.UP)
 	if grade:grade.paint(self,amb,g.sun,near,flash,dt,instant)
@@ -677,13 +784,20 @@ func update(dt,instant=false):
 		w.sea_mat.set_shader_parameter("soak",soak*near)
 		amb.fog_density+=.0020*wet*near*(1.-.5*frost)
 	if misty:amb.fog_aerial_perspective=.62*near
+	# Mist lies low between trees and over water (air_mist.gdshader). As fog of the whole air it
+	# laid a grey sheet over everything the player sees, near things too.
 	if shaped:strike_step(dt)
+	# What globe.gdshader adds at the rim of the land, for all that stands on it.
+	var hazy:float=(haze*.34 if grade else haze)*.96
+	var clear:float=1.-.75*night
+	RenderingServer.global_shader_parameter_set("land_mist",Vector4(.029*clear+.174*hazy,.044*clear+.096*hazy,.065*clear+.073*hazy,away))
+	RenderingServer.global_shader_parameter_set("land_day",Vector4(star.x,star.y,star.z,w.R))
 	air_light(amb,focus,t,near,wet,frost,night,fire)
 	if outside:outside.update(dt,star,t,instant)
 	if wisps:wisps.update(dt,t,self,star,instant)
 	var incident=g.cam.global_basis.transposed()*star
 	var amber=(.71+.61*dusk-.28*frost)*(1.-.70*wet)*(1.-.51*night)*near*rim_gain*strength
-	amber*=1.-.68*maxf(0.,incident.z)
+	amber*=(1.-.68*maxf(0.,incident.z))*lerpf(.45,1.,shade)
 	if grade:amber*=grade.now.rim
 	var tint=Vector4(incident.x,incident.y,incident.z,.225)*amber
 	if instant or tint!=rim_sent:
@@ -703,26 +817,45 @@ func update(dt,instant=false):
 	skies.set_shader_parameter("dusk",dusk)
 	if grade:grade.sky(skies)
 	skies.set_shader_parameter("eruption",fire)
+	skies.set_shader_parameter("smoke",w.match_map.country.get("smoke",.0) if !w.match_map.is_empty() and !g.front else .0)
+	skies.set_shader_parameter("gilt",here.gold if here!=null else .0)
 	skies.set_shader_parameter("hours",t)
+	skies.set_shader_parameter("orb",shade)
+	skies.set_shader_parameter("moonlit",moon)
 	w.sea_mat.set_shader_parameter("climate",state)
 	w.sea_mat.set_shader_parameter("eruption",erupt)
 	w.sea_mat.set_shader_parameter("spring",spring)
+	# Firelight too: lit anew in every second picture only, its pool on the ground twitched at dusk.
+	light_lamps(dt,t,w.coords(g.cam.position-g.cam.global_basis.z*19.) if g.front else focus,near,night,instant)
+
+# All that lives in this light: materials, snow and rain, balloon and boats. In a picture
+# with a battle step it may wait for the next one (main.gd).
+func things(dt,instant=false):
+	var t=g.flytime if g.front else g.elapsed
+	var focus=w.coords(g.cam.position-g.cam.global_basis.z*19.) if g.front else g.centre
+	var night=state.x
+	var frost=state.z
+	var wet=state.w
+	var near=1.-smoothstep(34.,68.,g.distance)
+	var nearvent=1.-smoothstep(8.,34.,focus.distance_to(w.VENT))
+	var fire=erupt*nearvent
 	for bank in [materials,g.mats,w.plant_mats]:
 		for id in bank:
 			if !str(id).begins_with("air"):bank[id].set_shader_parameter("climate",state)
 	if homes:
-		for id in ["longhousetrue","longhousefalse"]:
+		for id in ["longhousetrue","longhousefalse","longhouse_2","longhouse_3"]:
 			if materials.has(id):materials[id].set_shader_parameter("time",t)
-		for id in ["house0","house1","hall0","hall1"]:
+		for id in ["house0","house1","hall0","hall1","house2","house3","hall2","hall3"]:
 			if g.mats.has(id):g.mats[id].set_shader_parameter("time",t)
 		settling=instant
 		pennons.step(dt,instant)
 		homes.step(dt if !instant else 9.,focus,near,night,frost)
 		yard_air.step(dt if !instant else 9.,focus,near,night,dusk,frost)
 	if clash:clash.step(.0 if instant else dt,focus,near,wet,frost)
-	for id in ["skifftrue","skifffalse"]:
+	for id in ["skifftrue","skifffalse","skiff_2","skiff_3"]:
 		if materials.has(id):materials[id].set_shader_parameter("time",t)
 	for id in weather:
+		if id<2:continue # see falling()
 		var air=materials["air"+str(id)]
 		air.set_shader_parameter("time",t)
 		if air.next_pass:air.next_pass.set_shader_parameter("time",t)
@@ -740,9 +873,7 @@ func update(dt,instant=false):
 	materials.air5.set_shader_parameter("power",.76)
 	rain.visible=shower>.015
 	snow.visible=flurry>.015
-	var center=w.spot(focus.lerp(p,.24))
-	for o in [rain,snow]:
-		if o.visible:o.transform=Transform3D(w.frame(focus),center)
+	falling(.0)
 	var pop=molten.update(t,erupt,state,instant)
 	orange.light_energy=(.83+erupt*1.89+.63*pop+.34*night)*(.997+.052*sin(t*2.9)+.026*sin(t*7.6))
 	# Thin heat plumes keep the vent alive between eruptions. They
@@ -762,7 +893,11 @@ func update(dt,instant=false):
 			tree.node.position=w.spot(tree.p)
 			tree.node.visible=!tree.get("cleared",false) and w.altitude(tree.p)>.2
 	relic.transform=Transform3D(w.frame(w.ISLET).rotated(w.up(w.ISLET),t*.85).rotated(w.frame(w.ISLET).x,.7).scaled(Vector3.ONE*.31),w.spot(w.ISLET,4.4+.12*sin(2*t)))
-	light_lamps(dt,t,focus,near,night,surface_moved,instant)
+	# The recoil rig drives the tower torch in the same transform as
+	# its roof. Only stationary lamps need a new ground sample.
+	if surface_moved:
+		for a in lamps:
+			if !a.has("rest"):a.node.position=w.spot(a.p,a.height)
 	if g.scout and !g.front:fly_scout()
 	else:
 		var route=t*.032
@@ -783,7 +918,7 @@ func update(dt,instant=false):
 		var point=w.ISLET+Vector2.from_angle(a)*10.75
 		var up=w.up(point)
 		var rot=w.frame(point).rotated(up,-a-PI/2).rotated(up,.044*sin(t*2.72))
-		var frame=g.water.hull(point,rot,1.27,t)
+		var frame=g.water.hull(point,rot,1.27,t,true)
 		b.node.transform=Transform3D(frame.basis.scaled(Vector3.ONE*1.27),frame.origin)
 		if !b.has("crew") and g.clips.has("guard"):man(b)
 		b.lens.step(g,lens_dt)
@@ -791,6 +926,83 @@ func update(dt,instant=false):
 	foam.draw()
 	label=season_name(t)
 	g.mixbus.airs=Vector4(shower,flurry+frost*.26,fire,night*(1.-frost))
+	keep_light()
+
+# Rain and snow run on a clock of their own that every drawn frame moves on. The
+# battle clock steps 40 times a second, and the rest of the weather may skip a frame.
+var fall_time=.0
+var snow_time=.0     # snow does not hurry when the game runs faster
+var sky_frame=null   # axes of the air over the lens, carried along without a twist
+var sky_at=Vector2.ZERO
+# Spells and lightning dim or lift the sun after this step, every picture. On a
+# picture where the sky waits they must start from the clean light again, or the
+# whole land flickers between dimmed once and dimmed twice.
+var clean_light=null
+func keep_light():
+	var amb=g.sky.environment
+	clean_light=[g.sun.light_energy,g.sun.light_color,amb.ambient_light_energy,amb.ambient_light_color]
+
+func hold_light():
+	if clean_light==null:return
+	var amb=g.sky.environment
+	g.sun.light_energy=clean_light[0]
+	g.sun.light_color=clean_light[1]
+	amb.ambient_light_energy=clean_light[2]
+	amb.ambient_light_color=clean_light[3]
+
+func falling(dt,own=dt):
+	fall_time+=dt
+	snow_time+=own if Looks.on("calm_snow") else dt
+	if !rain or !(rain.visible or snow.visible):return
+	var p=w.coords(g.cam.position.normalized())
+	var focus=w.coords(g.cam.position-g.cam.global_basis.z*19.) if g.front else g.centre
+	var q=focus.lerp(p,.24)
+	if rain.visible:
+		materials.air0.set_shader_parameter("time",fall_time)
+		rain.transform=Transform3D(w.frame(focus),w.spot(q))
+	if !snow.visible:return
+	var n:Vector3=w.up(q)
+	if sky_frame==null:sky_frame=w.frame(q)
+	var turn:float=sky_frame.y.angle_to(n)
+	if turn>.00001 and turn<3.:
+		var way:Vector3=(n-sky_frame.y*n.dot(sky_frame.y)).normalized()
+		sky_at+=Vector2(way.dot(sky_frame.x),way.dot(sky_frame.z))*turn*w.R
+		sky_at=Vector2(fposmod(sky_at.x,36.),fposmod(sky_at.y,36.))
+		sky_frame=sky_frame.rotated(sky_frame.y.cross(n).normalized(),turn).orthonormalized()
+	var high=maxf(.0,w.altitude(q))
+	var air=materials.air1
+	air.set_shader_parameter("time",snow_time)
+	air.set_shader_parameter("sky_at",sky_at)
+	air.set_shader_parameter("sky_high",high)
+	air.set_shader_parameter("globe",w.R)
+	snow.transform=Transform3D(sky_frame,n*(w.R+high))
+
+# Where embers.gdshader draws flake i, in the axes of the snow node.
+static func flake(i:int,t:float,at:Vector2,high:float,R:float,hasty:bool=false)->Vector3:
+	var k=i+1.
+	var h=func(p):return fposmod(sin(p*213.31)*12391.247,1.)
+	var a:float=h.call(k+20.1)
+	var c:float=h.call(k+.9)
+	var top:float=17.-h.call(k+10.2)*22.
+	var rise=fposmod(top-t*(2.9+1.1*h.call(k+5.5))-high,22.)
+	var m=Vector2((a-.5)*36.+t*.41+sin(t*1.72+k)*.42,(c-.5)*36.+sin(t*1.13+k*2.)*.25)-at
+	if !hasty:
+		var lot=func(p):
+			p=fposmod(p*.1031,1.)
+			p*=p+33.33
+			p*=p+p
+			return fposmod(p,1.)
+		a=lot.call(k+20.1)
+		c=lot.call(k*2.11+.9)
+		top=17.-lot.call(k*1.37+10.2)*22.
+		var slow=.45+.35*a
+		rise=fposmod(top-t*(.50+.42*a+.10*c)-.10*sin(t*slow*1.3+k*3.)-high,22.)
+		m=Vector2((a-.5)*36.+sin(t*slow+k)*.34+sin(t*slow*.43+k*1.7)*.30,(c-.5)*36.+cos(t*slow*.81+k*2.)*.30)-at
+		m+=Vector2(.22*t+.50*sin(.29*t)+.16*sin(.71*t+1.),.35*sin(.23*t+2.))*(1.2-.45*a)
+	m=Vector2(fposmod(m.x+18.,36.)-18.,fposmod(m.y+18.,36.)-18.)
+	var s=maxf(m.length(),.0001)
+	var up=R+high+rise-5.
+	return Vector3(m.x/s*sin(s/R)*up,cos(s/R)*up-R-high,m.y/s*sin(s/R)*up)
 
 # Nobody sails an empty boat. Two people on the first and the last seat, sat
 # down like passengers of the fleet, one steering and one looking ahead. The
@@ -824,18 +1036,15 @@ func islet_way(ago,phase,t)->Transform3D:
 # The camera can continue over a frozen board. Refresh presentation
 # without advancing weather, gameplay timers, fire or the damage model.
 func final_lamps(dt,time):
-	light_lamps(dt,g.elapsed+time,g.centre,1.-smoothstep(34.,68.,g.distance),state.x,false,false)
+	light_lamps(dt,g.elapsed+time,g.centre,1.-smoothstep(34.,68.,g.distance),state.x,false)
 
-func light_lamps(dt,t,focus,near,night,surface_moved,instant):
+func light_lamps(dt,t,focus,near,night,instant):
 	var fade_rate=1. if instant else 1.-exp(-dt*7.9)
 	for a in lamps:
 		var range_k=1.-smoothstep(27.,43.,focus.distance_to(a.p))
 		var close=range_k>.004 and near>.075
 		if close and g.rites and g.rites.fires.w==w and g.rites.fires.lamp_blocked(a):close=false
 		if a.node.visible!=close:a.node.visible=close
-		# The recoil rig drives the tower torch in the same transform as
-		# its roof. Only stationary lamps need a new ground sample.
-		if surface_moved and !a.has("rest"):a.node.position=w.spot(a.p,a.height)
 		if close:
 			var dry_lamp=a.get("wet",.0)<=.0
 			var fire_on=dry_lamp and (a.burn or a.timer>.15 or night>.16 or dusk>.53)
@@ -923,7 +1132,7 @@ func firestorm(p,side=0):
 		g.add_flight({"kind":"rock","q":q,"h":.13,"age":-.141*j-.013*posmod(7*j+3,11),"duration":1.18,"side":side})
 func impact(p,h,side=0):
 	if g.state!="play":return
-	g.shake.hit("fireball" if w.altitude(p)>.07 else "splash",p)
+	g.shake.hit("fireball" if w.altitude(p)>.07 else "splash",p,1.,"meteor")
 	if g.basin.close(p):g.basin.strike(p,1.76,26.,"meteor")
 	var neo=g.fx.kit.takes("firestorm")
 	if neo:g.fx.kit.script_of("firestorm").strike(g.fx.kit,p,h)
@@ -939,20 +1148,20 @@ func impact(p,h,side=0):
 	else:g.mixbus.spot("splash",p,.35,.37)
 	if g.wildlife:g.wildlife.blast(p,1.76,26.,3.6,"meteor",.6)
 	for u in g.units.duplicate():
-		if u.ship or u.team==side or u.hp<=.0:continue
+		if u.ship or g.tribes.is_ally(u.team,side) or u.hp<=.0:continue
 		var at=g.bodies.target_point(u)
 		if at.distance_to(p)<1.76:
 			g.bodies.burst(u,p,3.54,.81,.56,"firestorm")
 			g.hurt(u,26.,false,(at-p).normalized(),"meteor")
 	for t in towers:
-		if t.red==(side==0) and t.p.distance_to(p)<1.81:t.timer=5.;t.clock=14.
+		if (g.tribes.is_enemy(side,t.team) if g.shared else t.red==(side==0)) and t.p.distance_to(p)<1.81:t.timer=5.;t.clock=14.
 	g.bodies.blast(p,1.26,27.,Vector2.ZERO,side,false,true,null,"meteor")
-func quake(p):
+func quake(p,side=0):
 	var axis=Vector2.from_angle((p-g.leader.p).angle()+PI*.5)
 	var shaken={}
 	for j in range(-4,5):
 		var q=p+axis*j
-		g.bodies.blast(q,1.29,78.,axis.orthogonal()*1.35,0,false,true,shaken,"quake")
+		g.bodies.blast(q,1.29,78.,axis.orthogonal()*1.35,side,false,true,shaken,"quake")
 		if w.altitude(q)<.12:continue
 		# Defer the physical crack on the fixed clock so a mid-quake save
 		# carries the remaining shocks, including their ground marks.
@@ -963,7 +1172,7 @@ func quake(p):
 				g.wildlife.toss(a,p.direction_to(a.p)*2.6,.7)
 				g.wildlife.damage(a,38.,axis.orthogonal(),"quake")
 	for u in g.units.duplicate():
-		if u.ship or u.team!=1 or u.hp<=.0:continue
+		if u.ship or !g.tribes.is_enemy(side,u.team) or u.hp<=.0:continue
 		var at=g.bodies.target_point(u)
 		if at.distance_to(p)<5.4 and absf((at-p).dot(axis.orthogonal()))<2.1:
 			u.stun=3.6
@@ -972,7 +1181,7 @@ func quake(p):
 func fissure(q):
 	if g.state!="play":return
 	g.aftermath.mark(q,"quake",1.34)
-	g.shake.hit("crack",q)
+	g.shake.hit("crack",q,1.,"fault")
 	var neo=g.fx.kit.takes("earthquake")
 	if neo:g.fx.kit.script_of("earthquake").crack(g.fx.kit,q)
 	else:

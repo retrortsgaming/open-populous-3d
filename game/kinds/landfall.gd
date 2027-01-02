@@ -35,7 +35,8 @@ func step():
 
 func _land():
 	s().aux["in"]=s().clock
-	var room=maxi(0,mini(int(task().crew),g.limit-g.player_count-g.training.size()-int(g.respawn>0)))
+	# They come with or without a free bed, like settlers. Only the 96 count.
+	var room=clampi(g.omens.places(),0,int(task().crew))
 	var keel=v.shore_view.second(1.) if v.shore_view else w.profile.landing.lerp(w.profile.cove,.075)
 	for i in room:
 		var u=g.spawn(w.profile.landing+Vector2(.3*i,-.8+.55*i),0,false,"mender" if i==1 else "guardian")
@@ -45,7 +46,10 @@ func _land():
 		g.porter.from_boat(u,keel,w.profile.landing,18*i)
 		g.order(u,site()+Vector2.from_angle(2.4*i)*2.2)
 	g.mixbus.spot("launchboat",w.profile.landing,.5,.4,862)
-	g.inform("%d more of ours are ashore. One of them is a Priest."%room if room>1 else "The second boat is safe in.",4.)
+	var said="The second boat is safe in. "+g.omens.FULL
+	if room==1:said=g.omens.roofless("The second boat is in. 1 more of ours is ashore.")
+	elif room>1:said=g.omens.roofless("%d more of ours are ashore. One of them is a Priest."%room)
+	g.inform(said,4. if room and !g.omens.homeless() else 5.5)
 	v.tale.event("boat1")
 	v.trace(["second boat",room,g.player_count,g.limit])
 

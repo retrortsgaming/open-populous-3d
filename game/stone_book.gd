@@ -11,8 +11,8 @@ extends RefCounted
 # that beat) and hint (shown when the stone has no hint of its own).
 const STONES={
 	1:[{"kind":"tide","p":Vector2(-26.5,9.5),"angle":.3,"gift":"upwell","count":2}],
-	2:[{"kind":"needle","p":Vector2(-27.5,-7.),"angle":.3,"line":"The Needle hears every oar in the bay.",
-		"hint":"A Needle. Your Navigator can kneel here and listen."}],
+	2:[{"kind":"needle","p":Vector2(-27.5,-7.),"angle":.3,
+		"hint":"The Needle   /   It shows where enemy boats will land. Send your Navigator here for 8 s."}],
 	3:[{"kind":"tide","p":Vector2(-28.,-10.),"angle":.3,"gift":"skyfire","count":2}],
 	4:[{"kind":"weather","p":Vector2(18.,22.),"angle":.3,"effect":"storm"}],
 	5:[{"kind":"weather","p":Vector2(0.,3.5),"angle":.05,"effect":"storm","aim":Vector2(-39.,16.),"from":"v6c"},

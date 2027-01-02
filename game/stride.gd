@@ -4,9 +4,11 @@ extends RefCounted
 # and simulation point keep their own anchors. Only change the shared
 # animation library once. The existing upper-body performance, timing,
 # independent hand attachments and stride sound phases all stay intact.
+static var even=false # a shared match: every tribe walks alike
+
 static func pace(u)->float:
-	if u.hero:return .58 if !u.team else .52
-	return .75 if !u.team else .675
+	if u.hero:return .58 if !u.team or even else .52
+	return .75 if !u.team or even else .675
 
 static func lower_hips(clip:Animation,amount:float):
 	if clip.has_meta("sole_drop"):return

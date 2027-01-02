@@ -33,6 +33,7 @@ static func paint(color:Color,rough:float=.9,emit:float=.0)->StandardMaterial3D:
 		m.emission_enabled=true
 		m.emission=color
 		m.emission_energy_multiplier=emit
+	else:preload("res://land_coat.gd").over(m)
 	return m
 
 static func part(parent:Node3D,mesh:Mesh,mat:Material,pos:Vector3,turn:Vector3=Vector3.ZERO,grow:Vector3=Vector3.ONE)->MeshInstance3D:

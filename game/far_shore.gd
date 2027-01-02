@@ -211,7 +211,7 @@ func _paint(color,rough=.86):
 		var m=StandardMaterial3D.new()
 		m.albedo_color=color
 		m.roughness=rough
-		tiny[key]=m
+		tiny[key]=preload("res://land_coat.gd").over(m)
 	return tiny[key]
 
 func _part(parent,mesh,color,p,turn=Vector3.ZERO):
@@ -420,7 +420,7 @@ func _tufts(n):
 	paint.vertex_color_use_as_albedo=true
 	paint.cull_mode=BaseMaterial3D.CULL_DISABLED
 	paint.roughness=.95
-	o.material_override=paint
+	o.material_override=preload("res://land_coat.gd").over(paint)
 	o.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	n.add_child(o)
 

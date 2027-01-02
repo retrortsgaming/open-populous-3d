@@ -32,7 +32,7 @@ func producer(id):
 		return quick
 	if !g.village:return null
 	var site=g.village.registry.get(id)
-	if !site or site.team or site.state!="ready" or site.kind not in ["hearth","hall","dyehouse"]:return null
+	if !site or site.team!=g.row or site.state!="ready" or site.kind not in ["hearth","hall","dyehouse"]:return null
 	return site if g.village.health(site)>.0 else null
 
 func available(id):
@@ -59,7 +59,7 @@ func has_point():
 func hearth_id():
 	if g.expedition and g.village:
 		for site in g.village.sites:
-			if site.kind=="hearth" and !site.team:return site.id
+			if site.kind=="hearth" and site.team==g.row:return site.id
 	return HOME
 
 func source_id(role):
@@ -131,6 +131,7 @@ func lost(id):
 	last_hover.clear()
 
 func reset(id):
+	if g.orders.hold("rally_clear",null,"",false,id):return true
 	if g.get("journal_hook"):g.trace_intent("rally_clear",null,"",false,id)
 	if !available(id):return false
 	points.erase(id)
@@ -210,7 +211,7 @@ func departure(u):
 	return u.egress.to if u.get("egress") else u.p
 
 func open_door(site,role,fallback):
-	if !site:return g.spawn(fallback,0,false,role)
+	if !site:return g.spawn(fallback,g.row,false,role)
 	var first=threshold(site)
 	var outside=exit_at(site,true)
 	if outside==null:
@@ -219,7 +220,7 @@ func open_door(site,role,fallback):
 		outside=first+site.p.direction_to(first)*.38
 	var u=g.spawn(outside,site.team,false,role)
 	if !u:return null
-	var period=.99 if site.team else 1.10
+	var period=1.10 if g.tribes.led(site.team) else .99
 	var corner=porch(site.p,first,outside)
 	var distance=first.distance_to(corner)+corner.distance_to(outside)
 	var ticks=clampi(roundi(distance*40./period),1,200)
@@ -254,7 +255,7 @@ func red(role,fallback):
 			if s.kind=="hall" and (!hall or s.id<hall.id):hall=s
 			if s.kind=="hearth":home=s
 			if s.kind=="dyehouse" and (!vats or s.id<vats.id):vats=s
-		site=hall if hall and role in ["slinger","mender"] else home
+		site=hall if hall and role in ["slinger","mender","mage"] else home
 		if vats and role=="turncoat":site=vats
 	else:
 		site={"id":2,"team":1,"kind":"hearth","p":g.RED,"r":1.28*.91,"angle":.28}
@@ -345,6 +346,7 @@ func preview(p):
 	return hover_result
 
 func assign(id,p):
+	if g.orders.hold("rally",p,"",false,id):return true
 	if g.get("journal_hook"):g.trace_intent("rally",p,"",false,id)
 	var site=producer(id)
 	if !site:return false
@@ -372,8 +374,9 @@ func recruit(role,id=0):
 	# A paid job still completes at the hearth in that case.
 	var site=producer(id) if id else null
 	if !site:site=producer(hearth_id())
-	var u=open_door(site,role,g.BASE+EXIT)
+	var u=open_door(site,role,g.tribes.place(g.row,EXIT))
 	if !u or !site or !points.has(site.id):return u
+	# The flag is where they gather, not an order: a building site still calls them (homelife.gd).
 	if role=="hand":u.auto_work=false
 	var goal=points[site.id]
 	var origin=departure(u)
@@ -381,7 +384,9 @@ func recruit(role,id=0):
 		var to=formation(goal,u)
 		if g.order(u,to,role=="hand") or (to!=goal and g.order(u,goal,role=="hand")):
 			u.anchor=u.goal
+			if role=="hand":u.flagged=u.goal
 			return u
+	if role=="hand":u.flagged=u.goal
 	if g.elapsed>=warning:
 		warning=g.elapsed+5.
 		g.inform("Rally route blocked. Select the building to move its flag.",3.5)
@@ -547,7 +552,7 @@ func chart(h):
 	if g.state!="play" or g.photo or g.armed!="" or g.front:return
 	var site=current()
 	if !site or !points.has(site.id):return
-	var at=h.mapbox.get_center()+points[site.id]/Vector2(120.,88.)*h.mapbox.size
+	var at=h.mapbox.get_center()+points[site.id]/g.world.view*h.mapbox.size
 	var frame=h.mapbox.grow(-5.)
 	at=at.clamp(frame.position,frame.end)
 	h.brush.draw_circle(at,4.55,h.SHADE,true,-1.,true)

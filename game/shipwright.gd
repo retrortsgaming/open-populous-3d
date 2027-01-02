@@ -304,14 +304,21 @@ func berth(p,first,side:int,walk):
 		var port=fleet.deep.shore(p,r,null,true,walk,taken,false,good)
 		if port!=null:return port
 	# No free place for a whole new course: at least never inside a boat that lies there.
-	var bare=func(port):
-		var h=fleet.dock_angle({"air":false,"dock":clear_dock(port.sea,port.land),"p":port.sea})
-		return sound(port) and course.free_of(boats,port.sea,h,.84) and unpassed(port,h,.84) and (boats.is_empty() or course.leads_out(port.sea,boats))
+	var bare=func(port):return bare_berth(port,boats)
 	if bare.call(first):return first
 	for r in ([3.8] if ferry else [3.8,9.]):
 		var port=fleet.deep.shore(p,r,null,true,walk,taken,false,bare)
 		if port!=null:return port
 	return first if ferry and !crosses(first) else null
+
+func bare_berth(port,boats)->bool:
+	var h=fleet.dock_angle({"air":false,"dock":clear_dock(port.sea,port.land),"p":port.sea})
+	return sound(port) and course.free_of(boats,port.sea,h,.84) and unpassed(port,h,.84) and (boats.is_empty() or course.leads_out(port.sea,boats))
+# Whether berth() can end here, for the green water (build_glow.gd).
+func usable(port)->bool:
+	if !sound(port):return false
+	var boats=course.others(-1)
+	return roomy(port,boats) or bare_berth(port,boats)
 
 # These two answer the same until the ground or a building changes.
 func fresh(port,shelf:Dictionary):
@@ -999,6 +1006,7 @@ func dress(c,L):
 	v.sheet.mesh=hull_mesh
 	v.sheet.material_override=L.paint
 	v.sheet.set_instance_shader_parameter("reef",.0)
+	v.sheet.set_instance_shader_parameter("furl",.0)
 	L.floor=v.sheet.get_child(0)
 	L.wood=Paint.coat("floor",L.floor.mesh.surface_get_material(0))
 	L.floor.material_override=L.wood
@@ -1385,7 +1393,7 @@ func hands(c,L):
 	for u in g.units:
 		if u.team!=c.team or u.role!="hand" or u.p.distance_squared_to(middle)>46.:continue
 		if !g.village.accepts_work(u) or u.task!="" or u.order or u.cargo or u.index<u.route.size() or u.garrison or u.stun>.0:continue
-		if !u.get("after_delivery",{}).is_empty() or !u.auto_work or u in g.chosen:continue
+		if !u.get("after_delivery",{}).is_empty() or !u.auto_work or g.orders.waiting(u.id):continue
 		near.append(u)
 	near.sort_custom(func(a,b):return a.p.distance_squared_to(middle)<b.p.distance_squared_to(middle))
 	var back=L.frame.affine_inverse()

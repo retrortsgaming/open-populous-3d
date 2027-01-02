@@ -59,7 +59,7 @@ func stop_action(u):
 		# A body thrown off its path gives up this route. A surviving
 		# carrier still owns the job queued after its current delivery.
 		g.village.clear_job(u,u.hp>.0 and u.task=="return" and u.cargo>0)
-	if u.hero and !u.team and g.armed!="" and g.A.ACTIONS[g.armed].kind=="spell":g.cancel_target()
+	if u.hero and g.tribes.here(u.team) and g.armed!="" and g.A.ACTIONS[g.armed].kind=="spell":g.cancel_target()
 
 # The gear of a front fighter never changes, so its meshes are listed once.
 func worn(u,b)->Array:
@@ -496,11 +496,60 @@ func kill(u,velocity=Vector2.ZERO,cause="impact"):
 	active.erase(u.id)
 	b.corpse=true
 	b.lifetime=b.age+3.74+.61*absf(sin(u.id*4.49))
+	# The wolf that killed him is not through with him yet.
+	if cause=="bite":b.lifetime+=1.5
 	if b.blend>0.:
 		b.dropped=true
 		b=struck_down(u,velocity,cause,true)
 		active.erase(u.id)
 		if b:b.corpse=true
+
+# --- teeth in somebody who lies there -------------------------------------------
+# Only what is seen: the rules know where the person is, never how the body lies.
+const HOLDS=[3,6,1,9,12,10,13]
+func fallen_body(id):
+	var b=active.get(id)
+	if b and !b.dropped:return b
+	for i in range(falls.size()-1,-1,-1):
+		b=falls[i]
+		if !b.dropped and !b.neutral and !b.viewer and b.actor.id==id:return b
+	return null
+
+# [joint, place]: a shoulder, the breast or a leg, whichever is nearest to `from`. A
+# joint already held is kept.
+func lying(id,from:Vector3,joint=-1):
+	var b=fallen_body(id)
+	if !b or b.wet or b.points.size()<15:return null
+	if joint<0:
+		var best=INF
+		for k in HOLDS:
+			var d=b.points[k].distance_squared_to(from)
+			if d<best:
+				best=d
+				joint=k
+	var at:Vector3=b.before[joint].lerp(b.points[joint],clampf(g.step_bank/.025,.0,1.))
+	return [joint,at+at.normalized()*.03]
+
+# Drag it by that joint, a little every tick.
+func haul(id,goal:Vector3,joint:int):
+	var b=fallen_body(id)
+	if !b or b.wet or joint<0 or joint>=b.points.size():return
+	b.asleep=false
+	b.asleep_ticks=0
+	var way=(goal-b.points[joint]).limit_length(.02)
+	b.points[joint]+=way
+	b.points[0]+=way*.45
+	b.dirty=true
+
+# A bite makes the limb jerk.
+func worry(id,from:Vector3,speed:Vector3):
+	var b=fallen_body(id)
+	var hold=lying(id,from) if b else null
+	if hold==null:return
+	b.asleep=false
+	b.asleep_ticks=0
+	b.past[hold[0]]-=speed*b.STEP
+	b.past[1]-=speed*(.4*b.STEP)
 
 func knock(u,velocity=Vector2.ZERO,cause="arrow"):
 	# A dismissed arena fighter reuses its node on re-entry. Keep the node
@@ -608,8 +657,24 @@ func step(dt):
 
 func render():
 	var alpha=clampf(g.step_bank/.025,.0,1.)
+	var whirls=g.water.whirls() if g.water and !falls.is_empty() else []
 	for b in falls:
 		if b.neutral and is_instance_valid(b.node):b.node.visible=g.distance<70. and g.visible_at(b.actor.p)
+		var ahead=null
+		if b.wet and !whirls.is_empty():
+			var at=b.before[0].lerp(b.points[0],alpha)
+			for l in whirls:
+				ahead=l.adrift(b.get_instance_id(),at)
+				if ahead!=null:break
+		if ahead!=null:
+			# Only the picture goes round with the whirlpool. The solver gets its own points back.
+			var was=[b.before,b.points]
+			b.before=ahead*b.before
+			b.points=ahead*b.points
+			b.render(alpha,null)
+			b.before=was[0]
+			b.points=was[1]
+			continue
 		b.render(alpha,g.sight if b.masked_exit and g.distance<23.28 else null)
 	timber.render(alpha)
 	fragments.draw(alpha)
@@ -930,20 +995,67 @@ func fell(p:Vector2,radius:float,velocity=Vector2.ZERO,cause="impact",cells=null
 			push=push.rotated(spin*1.837)*1.46
 		if !timber.begin(cut[0],cut[1],cut[2],cut[3],push,cause,cut[5]):
 			fragments.fracture(cut[0],cut[1],cut[2],cut[3],push,0,trees.size()-i)
-	if trees and cause not in ["undertow","harvest"] and g.get("aftermath")!=null:
+	if trees and cause not in ["undertow","harvest","flatten"] and g.get("aftermath")!=null:
 		for root in root_patches(trees):
 			var direction=velocity+p.direction_to(root[0])*root[4]
 			g.aftermath.mark(root[0],"uproot",clampf(.427*root[2],.39,.59),direction,.38)
 	counters.fallen+=trees.size()
 	return trees.size()
+# Flatten Land: whatever grows or lies in the ring is gone for good, so there is room to
+# build at once. Trees topple, the rest sinks. Nobody gets wood for it. Buildings, fences
+# and landmarks are no plants and stay. Only the wood round the hearth of a living enemy
+# grows back in time, as after every other power: nobody can take his last trees this way.
+func clear_ring(p:Vector2,radius:float,side=0)->int:
+	var inside=[]
+	var low=[]
+	for i in w.props.size():
+		var o=w.props[i]
+		if o.get("cleared",false) or o.p.distance_squared_to(p)>radius*radius:continue
+		inside.append(i)
+		var lot=g.village.buckets.get(i) if g.village else null
+		if o.has("view_pose") and (o.small or o.kind not in [w.trees,w.oak] or lot and lot.stock<=0):low.append([o,o.view_pose,i])
+	var n=fell(p,radius,Vector2.ZERO,"flatten")
+	for i in inside:
+		var o=w.props[i]
+		var lot=g.village.buckets.get(i) if g.village else null
+		if lot:
+			if _enemy_wood(o.p,side):continue
+			lot.stock=0
+			lot.grow=-1.
+		o.cleared=true
+		w.position_prop(o)
+	var puffs=0
+	for row in low:
+		if !row[0].get("cleared",false):continue
+		if g.sight and g.sight.has_method("release_prop"):g.sight.release_prop(row[0],row[2])
+		w.sink(row[0],row[1],.05+.3*row[0].p.distance_to(p)/radius)
+		if row[0].kind!=w.fern and row[1].basis.y.length()>.3 and puffs<7:
+			fragments.dust(row[0].p,.34,true,.0,7)
+			puffs+=1
+	w.clearings.append([p,radius,w.phase])
+	if w.groves:w.groves.clear_ring(p,radius)
+	return n
+
+const ENEMY_WOOD=18.
+func _enemy_wood(p:Vector2,side:int)->bool:
+	var best=0
+	for k in w.homes.size():
+		if p.distance_squared_to(w.homes[k])<p.distance_squared_to(w.homes[best]):best=k
+	return p.distance_to(w.homes[best])<ENEMY_WOOD and g.tribes.alive(best) and !g.tribes.is_ally(best,side)
+
 func blast(p:Vector2,radius:float,damage:float,velocity=Vector2.ZERO,side=0,friendly=false,trees=true,touched=null,cause="impact")->int:
 	var count=0
-	if trees:fell(p,radius,velocity,cause)
+	if trees:
+		# Fire does not cut trees down, it burns them.
+		if cause in ["meteor","skyfire"]:g.rites.fires.trees.ignite(p,radius+.45,5)
+		else:
+			fell(p,radius,velocity,cause)
+			if cause=="quake":g.rites.fires.trees.ignite(p,radius+1.5,3)
 	var previous=incoming
 	incoming={"p":p,"v":velocity,"cause":cause}
 	if g.village:
 		for s in g.village.sites.duplicate():
-			if s.state=="ruin" or (s.team==side and !friendly):continue
+			if s.state=="ruin" or g.tribes.spares(side,s.team,friendly):continue
 			if s.p.distance_squared_to(p)>pow(radius+s.r*.76,2.):continue
 			var key="body_c"+str(s.id)
 			if touched!=null:
@@ -953,7 +1065,7 @@ func blast(p:Vector2,radius:float,damage:float,velocity=Vector2.ZERO,side=0,frie
 			count+=1
 	if g.combat and g.combat.get("watch")!=null:
 		for t in g.climate.towers.duplicate():
-			if t.get("site",0) or t.hp<=.0 or (t.team==side and !friendly):continue
+			if t.get("site",0) or t.hp<=.0 or g.tribes.spares(side,t.team,friendly):continue
 			if t.p.distance_squared_to(p)>pow(radius+.47,2.):continue
 			var key="body_t"+str(t.id)
 			if touched!=null:
@@ -964,6 +1076,6 @@ func blast(p:Vector2,radius:float,damage:float,velocity=Vector2.ZERO,side=0,frie
 			count+=1
 	incoming=previous
 	if g.get("outposts")!=null:
-		var n=g.outposts.damage_area(p,radius,damage,velocity,-1 if friendly else 1-side,touched,cause)
+		var n=g.outposts.damage_area(p,radius,damage,velocity,side,touched,cause,friendly)
 		if n is int:count+=n
 	return count

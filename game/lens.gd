@@ -11,11 +11,12 @@ extends RefCounted
 # or named here.
 # A shader inside a script is file:CONST, a material made in code file.gd:name.
 const LAST=120
-const STAMPED=["flame_tongue","sky_lanterns:PAPER"]
+# gale_funnel has its own pass for that, gale_lens.gdshader.
+const STAMPED=["flame_tongue","sky_lanterns:PAPER","gale_funnel"]
 const SHARP={
 	"light: glows, beams, sparks and embers have no edge that could look sharp":[
 		"beacon","bolt","bolt_thread","celebration","cinema_arc","cinema_glow","cinema_mirror","crossing_light","ember","embers","filament",
-		"flying_coal","funnel","glint","hearth_pool","invocation","omen_motes","palm_arc","pressure_front","renewal","ritual","salve",
+		"flying_coal","funnel","glint","hearth_pool","invocation","land_coat","omen_motes","palm_arc","pressure_front","renewal","ritual","salve",
 		"shimmer","sky_lanterns:FIRE","stage_lights","stage_seam","stage_spark","stage_window","stone_glow","storm_beam","storm_stone","storm_sun","story_lampfan",
 		"tempest_channel","tempest_glow","vent_fury","vigil_beam","vigil_glow","vigil_mote","vow",
 		"covenant.gd:silk","end_twin.gd:m","oracle.gd:skin","sparks.gd:m","stage_home.gd:m","valley.gd:soft"],
@@ -24,11 +25,11 @@ const SHARP={
 		"shore_mist","smoke_column","spell_haze","spindrift","splinter_wave","stage_ash","stage_foam","stage_smoke","stage_veil","storm",
 		"story_cloudsea","story_foam","storm_cloud","storm_spray"],
 	"flat on the ground or the water: the blur of what they lie on is their own":[
-		"boat_collar","contact","foot_soil","footing","ring","ring_pick","stage_furrow","stage_print","stage_scorch","storm_path","storm_shade",
+		"boat_collar","contact","fish_school","mid_m10_split:WATER","open_m02:SEA","foot_soil","footing","ring","ring_pick","stage_furrow","stage_print","stage_scorch","storm_path","storm_shade",
 		"tidepools:WASH","underwater","vigil_ring","wolf_trace","stagecraft.gd:m"],
 	"powers: light, rain, swarms, thin plates of horn that nearly vanish":[
 		"b_bolt","b_bow","b_flag","b_ghost","b_ground","b_home","b_moth","b_puff","b_rain","b_shaft","b_spark","b_swarm","b_wash",
-		"cards","coil","hornets","storm_rain","shell","trails","whirl"],
+		"cards","coil","hornets","storm_rain","shell","trails","whirl","whirl_44"],
 	"a sign for the player: his people behind a hill must stay readable":["hidden"],
 	"the standing sea: its own blur would take along the people seen through it":["slack_wall"],
 	"drawn once behind the loading curtain, never seen":[

@@ -194,7 +194,7 @@ func envoy(pool):
 		row.id=0
 		row.next=g.elapsed+90.
 		u.raid_role=""
-		if n:g.inform("The rivals have taken in %d people of an ivory camp."%n,3.4)
+		if n:g.inform("%d free settler%s joined the enemy."%[n,"" if n==1 else "s"],3.4)
 		o.trace("Camp %d joins, %d people"%[row.camp,n])
 		return
 	if g.elapsed<row.next or o.s.alert or pool.size()<5:return

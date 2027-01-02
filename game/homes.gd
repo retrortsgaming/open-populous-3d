@@ -36,11 +36,11 @@ func roster():
 	return found
 
 func refresh(focus):
-	var people=[0,0]
+	var people=g.tribes.row_of(0)
 	for u in g.units:
-		if u.team in [0,1] and u.hp>.0 and u.role!="echo":people[u.team]+=1
+		if u.team>=0 and u.hp>.0 and u.role!="echo":people[u.team]+=1
 	var seen={}
-	var order=[0,0]
+	var order=g.tribes.row_of(0)
 	for row in roster():
 		var key=row[0]+str(row[1])
 		var side=row[2]
@@ -123,25 +123,31 @@ func craft_yard():
 			k.stick(at+Vector3.UP*low*size,at+Vector3.UP*high*size,ring[1]*size,tone.darkened(.30) if low==.17 else tone,ring[2]*size,16)
 		k.stick(at+Vector3.UP*.281*size,at+Vector3.UP*.284*size,.066*size,Color("2a1a12"),.066*size,10)
 	k.done("yard_pots")
-	for team in 2:
+	for team in 4:
 		k.start("yard_line"+str(team))
 		for side in [-1,1]:
 			k.stick(Vector3(side*.42,.0,.0),Vector3(side*.40,.56,.0),.018,k.WOOD,.014,6)
 			k.stick(Vector3(side*.40,.50,-.07),Vector3(side*.40,.54,.07),.012,k.WOOD,.012,5)
 		k.stick(Vector3(-.41,.545,.0),Vector3(.0,.515,.0),.006,k.LINEN,.006,4)
 		k.stick(Vector3(.0,.515,.0),Vector3(.41,.545,.0),.006,k.LINEN,.006,4)
-		var dye=[Color("3f86ff"),Color("ff5a38")][team]
-		var tones=[Color("f3e4c0"),dye,Color("e0b878")]
-		for i in 3:
-			var x=-.27+i*.26
-			var drop=[.27,.33,.22][i]
-			for j in 3:
-				var a=Vector3(x-.095+j*.063,.525,.006*(j%2))
-				var b=a+Vector3(.063,.0,.006*(1-2*(j%2)))
-				var fold=Vector3(.0,-drop,.030*(1. if j%2 else -1.))
-				k.face(a,b,a+fold,tones[i])
-				k.face(b,b+fold*Vector3(1.,1.,-1.),a+fold,tones[i])
 		k.done("yard_line"+str(team))
+		# Three pieces over the rope: undyed, dyed, undyed.
+		var points=PackedVector3Array()
+		var uv=PackedVector2Array()
+		var kind=PackedVector2Array()
+		var idx=PackedInt32Array()
+		for i in 3:
+			var from=points.size()
+			for a in 13:
+				for b in 9:
+					var x=-.27+i*.26-.095+a*.19/12.
+					points.append(Vector3(x,.520+.030*absf(x)/.41,.0))
+					uv.append(Vector2(a/12.,b/8.))
+					kind.append(Vector2([4,8+team,5][i],[.27,.33,.22][i]))
+					if a<12 and b<8:
+						var c0=from+a*9+b
+						idx.append_array([c0,c0+9,c0+1,c0+1,c0+9,c0+10])
+		k.meshes["yard_wash"+str(team)]=k.sheet(points,uv,kind,idx,AABB(Vector3(-.42,.1,-.2),Vector3(.84,.5,.4)))
 	k.start("yard_basket")
 	for i in 2:
 		var at=Vector3(-.10+.21*i,.0,.05-.09*i)
@@ -164,13 +170,15 @@ func yard(h,row,reach):
 		if key=="yard_line0":key="yard_line"+str(row[2])
 		for attempt in 7:
 			var angle=h.plot*TAU+i*2.35+attempt*.83
-			var out=Vector2.from_angle(angle)*(size*reach*.98)
+			# The washing swings. An expanded lodge has a wall there.
+			var out=Vector2.from_angle(angle)*(size*reach*(1.14 if key.begins_with("yard_line") else .98))
 			var q=h.p+out
 			var level=w.altitude(q)
 			if level<.25 or absf(level-w.altitude(h.p))>.24:continue
 			var piece=k.spawn(node,key)
 			piece.set_meta("yard",true)
 			piece.set_meta("repair_bench",true)
+			if key.begins_with("yard_line"):k.spawn(piece,"yard_wash"+str(row[2])).set_meta("repair_bench",true)
 			var frame=w.frame(q).rotated(w.up(q),-angle+PI*.5)
 			piece.transform=node.transform.affine_inverse()*Transform3D(frame.scaled(Vector3.ONE*(1.05+.2*fposmod(h.plot*7.+i*.37,1.))),w.spot(q,-.012))
 			if g.elapsed>1.5 and !c.settling:

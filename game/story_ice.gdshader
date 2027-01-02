@@ -1,5 +1,6 @@
 shader_type spatial;
 render_mode cull_back,diffuse_burley,specular_schlick_ggx;
+#include "res://land_air.gdshaderinc"
 // The frozen inlet of mission 7: one sheet over the raised bank, floes with
 // dark water between them along the rim, blown snow on top.
 // UV = across, along (world steps). UV2.x = how much of it is dry land.
@@ -67,4 +68,5 @@ void fragment(){
 	vec2 bump=vec2(noise(q*3.1+.2)-noise(q*3.1),noise(q*3.1+vec2(0.,.2))-noise(q*3.1))*mix(.25,.8,drift);
 	NORMAL=normalize(n+TANGENT*bump.x+BINORMAL*bump.y);
 	EMISSION=ice*.035*(1.-drift);
+	EMISSION+=land_air(VERTEX,VIEW,VIEW_MATRIX);
 }

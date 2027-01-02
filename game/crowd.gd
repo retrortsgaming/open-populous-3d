@@ -625,7 +625,7 @@ func _cloth(b,team:int,gone=false):
 		g.mats[key]=cloths[key]
 	return cloths[key]
 
-const PLAIN_GEAR="shader_type spatial;\nrender_mode cull_disabled;\nvoid fragment(){\n\tALBEDO=COLOR.rgb;\n\tROUGHNESS=.86;\n}\n"
+const PLAIN_GEAR="shader_type spatial;\nrender_mode cull_disabled;\n#include \"res://land_air.gdshaderinc\"\nvoid fragment(){\n\tALBEDO=COLOR.rgb;\n\tROUGHNESS=.86;\n\tEMISSION+=land_air(VERTEX,VIEW,VIEW_MATRIX);\n}\n"
 static var plain_gear:Shader
 func _worn(b,gone=false):
 	var key="worn_gone" if gone else "worn"

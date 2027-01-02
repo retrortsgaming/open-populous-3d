@@ -11,11 +11,13 @@ const SCALE=.299
 # A dress is a larger patch of cloth than his tunic: a calmer green than his.
 const GREEN=Vector3(.03,.175,.05)
 const FORMS=["woman","child"]
+# The Mage has a body of his own too (mage_body.gd), on the same skeleton.
+const BODIES=["woman","child","mage"]
 const Looks=preload("res://looks.gd")
 static var there={}
 
 static func has(form)->bool:
-	if form not in FORMS:return false
+	if form not in BODIES:return false
 	if !there.has(form):there[form]=Looks.on("own_bodies") and ResourceLoader.exists("res://models/"+form+".glb")
 	return there[form]
 
@@ -147,7 +149,7 @@ static func plain(g,mesh,form,side=0,banner=null):
 # belongs to the loading of a chapter, not to the moment somebody walks up.
 static func warm(g):
 	for u in g.units:
-		if u.hero or u.team or u.role!="guardian" or !is_instance_valid(u.anim) or u.model.get_meta("form","")!="":continue
+		if u.hero or u.team!=g.me or u.role!="guardian" or !is_instance_valid(u.anim) or u.model.get_meta("form","")!="":continue
 		if g.combat:g.combat.rest_library(u)
 		for form in FORMS:
 			var stock=form+":"+str(u.get("attack_style",""))

@@ -22,6 +22,19 @@ const K3=Vector3(1.184,-1.562,.637)
 const K1=Vector3(.682,.419,.298)
 const K2=Vector3(-.734,.857,.613)
 const NS=3
+# What Undertow does to the sea around its whirlpool. Picture only: made by the
+# spell's look, drawn by stir_field() in tidefield.gdshaderinc, ridden by boats
+# in hull(). surface() and level(), which the rules read, know nothing of it.
+const STIRS=6
+const STIR_K=2.06
+const STIR_LIFE=13.6
+var stirs=[]
+var stir_now=.0
+var so=PackedVector4Array()
+var sr=PackedVector4Array()
+var sw=PackedVector4Array()
+var sf=PackedFloat32Array()
+var far_at=-1.
 
 func _init(game):
 	g=game
@@ -29,6 +42,10 @@ func _init(game):
 	o.resize(NS)
 	a.resize(NS)
 	d.resize(NS)
+	so.resize(STIRS)
+	sr.resize(STIRS)
+	sw.resize(STIRS)
+	sf.resize(STIRS)
 func pos_scenery(index,t):
 	var b=g.climate.boats[index]
 	return w.ISLET+Vector2.from_angle(b.phase+t*.037)*10.75
@@ -59,7 +76,101 @@ func sample_waves():
 	swells.clear()
 	for z in g.rites.zones:
 		if z.id=="tsunami" and swells.size()<NS:screen_wake(z)
+# born: match second of the impact. A chant names it in advance.
+func stir(p,r,born)->Dictionary:
+	var at=w.up(p)*w.R
+	for s in stirs:
+		# The impact goes on with the water its own chant has set trembling.
+		if s.at.distance_squared_to(at)<.01 and absf(s.born-(born-lag))<.4:
+			s.born=born-lag
+			s.gone=-1.
+			return s
+	if stirs.size()>=STIRS:stirs.pop_front()
+	var s={"at":at,"r":r,"born":born-lag,"far":r*4.15*_stir_share(),"seed":fposmod(p.x*1.7+p.y*2.9,TAU),"turn":.0,"gone":-1.}
+	stirs.append(s)
+	return s
+# The looks of all whirlpools that are open now. Wrecks and people are drawn along with them.
+func whirls()->Array:
+	var out=[]
+	for s in stirs:
+		var l=s.look.get_ref() if s.has("look") else null
+		if l and l.power>.02:out.append(l)
+	return out
+# One whirlpool stirs the sea to four times its radius. Where several turn the sea is full of
+# rings anyway: each reaches less far then, or every drop would be worked out many times.
+func _stir_share()->float:return [1.,1.,.76,.66,.58,.54,.50][mini(6,stirs.size())]
+# A chant was broken off: the trembling dies away.
+func unstir(s,t):s.gone=t-lag
+func _stir_clock(t)->float:
+	return (stir_now if stir_now>t and stir_now-t<.12 else t)-lag
+static func _stir_gain(s,t)->float:
+	return 1. if s.gone<.0 else clampf(1.-(t-s.gone)/.4,.0,1.)
+# How far the hollow of a whirlpool is open, 0 to 1.
+static func stir_hollow(age)->float:return smoothstep(.0,.5,age)*(1.-smoothstep(6.2,10.,age))
+# Rings of one whirlpool do not cross the open hollow of another.
+static func stir_wall(s,r,now)->float:
+	return maxf(.02,1.-stir_hollow(now-s.born)*_stir_gain(s,now)*(1.-smoothstep(s.r*.6,s.r*1.1,r)))
+static func stir_front(r,t)->float:return r*.80+2.5*t+3.2*(1.-exp(-t))
+# How far a ring is ahead of a true circle at this place, in metres.
+static func stir_bend(rel,seed0)->float:
+	return (.72*sin(rel.dot(Vector3(.31,.22,-.26))+seed0)+.50*sin(rel.dot(Vector3(-.29,.44,.35))-1.7*seed0))/STIR_K
+func _send_stirs(mat,t):
+	var now=_stir_clock(t)
+	for i in range(stirs.size()-1,-1,-1):
+		var age=now-stirs[i].born
+		if age>STIR_LIFE or age<-4. or _stir_gain(stirs[i],now)<=.0:stirs.remove_at(i)
+	mat.set_shader_parameter("stir_num",stirs.size())
+	if stirs.is_empty():return
+	var ease=clampf(now-far_at,.0,.1)*3.
+	far_at=now
+	for i in stirs.size():
+		var s=stirs[i]
+		s.far=move_toward(s.far,s.r*4.15*_stir_share(),ease)
+		sf[i]=s.far
+		so[i]=Vector4(s.at.x,s.at.y,s.at.z,s.r)
+		sr[i]=Vector4(now-s.born,_stir_gain(s,now),s.seed,s.turn)
+		# The sums that are the same for every drop of the sea are done here, once.
+		var age=maxf(.0,now-s.born)
+		var front=stir_front(s.r,age)
+		sw[i]=Vector4(front,-4. if age<6.6 else front-stir_front(s.r,6.6)-4.,stir_hollow(age)*sr[i].y,smoothstep(.0,.16,age)*(1.-smoothstep(8.,13.5,age)))
+	mat.set_shader_parameter("stir_at",so)
+	mat.set_shader_parameter("stir_run",sr)
+	mat.set_shader_parameter("stir_edge",sw)
+	mat.set_shader_parameter("stir_far",sf)
+# The same sums as stir_one() in tidefield.gdshaderinc, height alone.
+func stirred(v:Vector3,bed:float,t:float)->float:
+	if stirs.is_empty() or bed>-.002:return .0
+	var now=_stir_clock(t)
+	var sum=.0
+	var walls=1.
+	if stirs.size()>1:
+		for s in stirs:walls*=stir_wall(s,v.distance_to(s.at),now)
+	for s in stirs:
+		var rel=v-s.at
+		var r=rel.length()
+		var R=s.r
+		if r>s.far:continue
+		var age=now-s.born
+		var calm=1. if stirs.size()<2 else minf(1.,walls/stir_wall(s,r,now))
+		var lift=.080*smoothstep(-.8,-.15,age)*(1.-smoothstep(.0,.5,age))*smoothstep(.3,1.2,r)*(1.-smoothstep(R*1.1,R*2.4,r))*calm*sin(4.2*r+7.*age)
+		if age<=.0:
+			sum+=lift*_stir_gain(s,now)
+			continue
+		var ahead=r-stir_front(R,age)+stir_bend(rel,s.seed)
+		var a=STIR_K*ahead
+		var back=-4. if age<6.6 else stir_front(R,age)-stir_front(R,6.6)-4.
+		var size=(1.-smoothstep(.15,1.25,ahead))*smoothstep(back,back+5.,r)*smoothstep(R*.58,R*1.12,r)*(1.-smoothstep(s.far*.3,s.far,r))*(1.-smoothstep(8.,13.5,age))*smoothstep(.0,.16,age)*calm
+		size*=.80+.38*sin(rel.dot(Vector3(.56,-.63,.41))+2.3*s.seed+.35*age)
+		lift+=.255*size*(1.+.75*exp(-ahead*ahead*.8))*(cos(a)+.24*cos(2.*a))
+		var hold=stir_hollow(age)
+		if hold>.0:
+			var rim=(r-1.18*R)/(.62*R)
+			lift+=.050*hold*calm*exp(-rim*rim)*(sin(rel.dot(Vector3(3.1,-1.9,2.6))-5.1*age)+sin(rel.dot(Vector3(-2.7,3.4,1.7))-5.6*age+s.seed)+.8*sin(rel.dot(Vector3(1.2,4.1,-3.3))-6.3*age))
+			lift-=.20*hold*exp(-r*r/(R*R))
+		sum+=lift*_stir_gain(s,now)
+	return sum*smoothstep(.002,.36,-bed)
 func upload(mat,t):
+	_send_stirs(mat,t)
 	for i in swells.size():
 		var s=swells[i]
 		o[i]=Vector4(s.origin.x,s.origin.y,s.origin.z,s.radius)
@@ -91,7 +202,9 @@ func surface(v:Vector3,h:float,t:float):
 func level(p,t):
 	return surface(w.up(p)*w.R,w.altitude(p),t)
 
-func hull(p,basis,scale0,t):
+# rough: for a pose that is only looked at. The rings of a whirlpool lift and
+# rock her then. A pose the match measures from must leave it off.
+func hull(p,basis,scale0,t,rough=false):
 	var up=w.up(p)
 	var xyz=up*w.R
 	var bed=w.altitude(p)
@@ -127,6 +240,25 @@ func hull(p,basis,scale0,t):
 		for d0 in [-.47,.47]:
 			var r0=level(w.coords(xyz+basis.x*x*d0),t)
 			height=maxf(height,r0-pitch*x*d0-.016)
+	if rough and !stirs.is_empty() and bed<-.002:
+		# The rings are hardly longer than a hull. She lies along the mean slope of the water
+		# under her keel and rides on its crests, so neither end dives.
+		var x=.84*scale0
+		var z=.20*scale0
+		var along=[]
+		var lean=.0
+		for i in 5:
+			var h=stirred((xyz+basis.x*x*(i-2)*.5).normalized()*w.R,bed,t)
+			along.append(h)
+			lean+=h*(i-2)*.2/x
+		lean=clampf(lean,-.26,.26)
+		var port=stirred((xyz-basis.z*z).normalized()*w.R,bed,t)
+		var board=stirred((xyz+basis.z*z).normalized()*w.R,bed,t)
+		pitch=clampf(pitch+lean,-.36,.36)
+		roll=clampf(roll+atan((port-board)/(z*2.))*.8,-.42,.42)
+		var ride=-1.
+		for i in 5:ride=maxf(ride,along[i]-lean*x*(i-2)*.5)
+		height+=lerpf(along[2],ride,.85)
 	var adjusted=basis.rotated(basis.z,pitch)
 	adjusted=adjusted.rotated(adjusted.x,roll)
 	return Transform3D(adjusted,up*(w.R+maxf(.0,bed)+height))
@@ -140,7 +272,12 @@ func sink(p,angle,scale0,air,side,node,index=-1,lens_fade=.0,reef=.0,flag=.0,rud
 	if air:
 		pose(record)
 		_air_sound(record,"pop")
-	else:g.bodies.fragments.spray(p,1.1,lens_fade)
+	else:
+		# In a stirred sea the whirlpool throws the water. The old splash stood over it like glass.
+		var veil=lens_fade
+		for s in stirs:
+			if (w.up(p)*w.R).distance_to(s.at)<s.r*1.3:veil=1.
+		g.bodies.fragments.spray(p,1.1,veil)
 
 func _air_sound(b,event):
 	if g.mixbus.has_method("balloon_break"):
@@ -169,6 +306,7 @@ func pose(b):
 		turn=turn.rotated(turn.z.normalized(),.49*smoothstep(.038,1.8,t))
 		var drop=.98*smoothstep(.0,1.28,t)+2.1*smoothstep(.72,2.37,t)
 		node.transform=Transform3D(turn,start-up*drop)
+		for l in whirls():node.transform=l.founder(b.id,node.transform,t)
 	var fade=smoothstep(.1 if !b.air else .87,1.66 if !b.air else 1.77,t)
 	fade=lerpf(b.get("fade",.0),1.,fade)
 	var depth=b.get("depth",false)

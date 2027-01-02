@@ -354,6 +354,8 @@ func progress():
 	if gathering():return "Everyone is coming up"
 	if people().any(func(u):return u.hp<=2.):return "Someone is down"
 	if s().clock<aux("resting"):return "Resting"
+	if near(along(gone()),18.).size()<2:return "Bring two to the front"
+	if aux("stop")==0 and total-gone()>8.:return "Light the next fire"
 	return "%d%% of the way"%int(100.*gone()/maxf(1.,total))
 func working():return !resting() and aux("stop")>0 and near(along(gone()),18.).size()>=2
 func hint():

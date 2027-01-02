@@ -16,34 +16,35 @@ const KEEP={
 # the nearest power that it can throw.
 const RIVAL={"osprey":"tempest","earthquake":"firestorm","trance":"tempest","hornets":"gale","skyfire":"tempest"}
 var g
-var sides=[fresh(),fresh()]
+var sides=[]
 var last=""
 var given=0
 
 func _init(game):
 	g=game
+	for r in g.tribes.n:sides.append(fresh())
 
 static func fresh():
 	return {"pour":"","fill":.0,"stored":{},"gifts":{},"gap":0}
 
-func gifts(id,side=0)->int:
+func gifts(id,side=g.row)->int:
 	return sides[side].gifts.get(id,0)
 
-func stored(id,side=0)->int:
+func stored(id,side=g.row)->int:
 	return sides[side].stored.get(id,0)
 
-func count(id,side=0)->int:
+func count(id,side=g.row)->int:
 	return gifts(id,side)+stored(id,side)
 
-func ready(id,side=0)->bool:
+func ready(id,side=g.row)->bool:
 	return count(id,side)>0 and g.tick_count>=sides[side].gap
 
 func give(side,id,n):
-	if side and RIVAL.has(id):id=RIVAL[id]
+	if !g.tribes.led(side) and RIVAL.has(id):id=RIVAL[id]
 	if !KEEP.has(id):return
 	sides[side].gifts[id]=mini(GIFT_LIMIT,gifts(id,side)+n)
 	given+=n
-	if !side and g.hud:g.hud.queue_redraw()
+	if side==g.me and g.hud:g.hud.queue_redraw()
 
 func take(side,id)->String:
 	var s=sides[side]
@@ -64,18 +65,18 @@ func price(id)->float:
 	return A.ACTIONS[id].light*MARKUP
 
 func toggle(id):
-	var s=sides[0]
+	var s=sides[g.row]
 	if !KEEP.has(id):return false
 	if s.pour==id:
 		s.pour=""
-		g.inform("%s   /   No longer filling"%A.ACTIONS[id].title,1.8)
+		g.inform("%s   /   No longer saving up"%A.ACTIONS[id].title,1.8)
 		g.mixbus.fx("click",.32)
 		return true
 	if g.stage_index>=0 and g.atlas.why(id)!="" and !g.worship.vigils.knows(id):
 		g.reject(g.atlas.why(id))
 		return true
 	if stored(id)>=KEEP[id]:
-		g.reject("%s is full. %d ready to cast."%[A.ACTIONS[id].title,KEEP[id]])
+		g.reject("You cannot save more %s. %d ready to cast."%[A.ACTIONS[id].title,KEEP[id]])
 		return true
 	if s.pour!="" and s.fill>.0:
 		# Light already poured goes back to the pool when you change seals.
@@ -83,7 +84,7 @@ func toggle(id):
 	s.pour=id
 	s.fill=.0
 	g.mixbus.fx("click",.5)
-	g.inform("Pouring Light into %s   /   Half of your income until it is full"%A.ACTIONS[id].title,3.2)
+	g.inform("Saving up a %s   /   It takes half of your new Light until it is ready"%A.ACTIONS[id].title,3.2)
 	return true
 
 # Returns the share of this tick's income that still belongs to the pool.
@@ -100,7 +101,7 @@ func pour(side,amount:float,pool:float)->float:
 	if s.fill>=full:
 		s.fill-=full
 		s.stored[s.pour]=stored(s.pour,side)+1
-		if !side:
+		if side==g.me:
 			g.mixbus.fx("point",.4)
 			g.inform("%s   /   %d ready to cast"%[A.ACTIONS[s.pour].title,count(s.pour)],2.4)
 		if s.stored[s.pour]>=KEEP[s.pour]:
@@ -109,7 +110,7 @@ func pour(side,amount:float,pool:float)->float:
 	return amount-part
 
 func pack():
-	if sides==[fresh(),fresh()]:return {}
+	if sides.all(func(s):return s==fresh()):return {}
 	return {"rev":1,"side":sides.duplicate(true)}
 
 static func valid(d):

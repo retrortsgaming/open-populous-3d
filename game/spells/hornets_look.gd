@@ -7,7 +7,8 @@ var haze
 func tail():return 2.6
 func build():
 	total=9.
-	var from0:Vector2=g.leader.p if g.leader and g.leader.hp>.0 and g.leader.p.distance_to(z.p)<22. else z.p
+	var by=g.tribes.tribe(z.get("side",0)).leader if g.shared or !z.get("side",0) else null
+	var from0:Vector2=by.p if by and by.hp>.0 and by.p.distance_to(z.p)<22. else z.p
 	var mm=MultiMesh.new()
 	mm.transform_format=MultiMesh.TRANSFORM_3D
 	mm.mesh=s.quad

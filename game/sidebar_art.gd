@@ -12,7 +12,7 @@ const TONES={
 	"shove":"133c69","kinship":"60341f","hornets":"793710",
 	"trance":"62255f","osprey":"5d301e","recall":"285251",
 	"lodge":"6c321e","hall":"783c23","lookout":"5a2916","upgrade":"285830","skiff":"163b57","airship":"493160",
-	"guardian":"712e24","hand":"66361d","slinger":"2d4d2a","mender":"215846","work":"693b1a","turncoat":"4a2560","dyehouse":"3b2f74","boatyard":"1d4a5e",
+	"guardian":"712e24","hand":"66361d","slinger":"2d4d2a","mender":"215846","work":"693b1a","turncoat":"4a2560","mage":"8a2a1a","dyehouse":"3b2f74","boatyard":"1d4a5e",
 	"home":"42243a","hero":"42243a","all":"42243a","light":"213e84",
 	"timber":"6a2b17","hearth":"a23019","people":"42243a","gate":"48233b"
 }

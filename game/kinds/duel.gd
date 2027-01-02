@@ -93,4 +93,4 @@ func progress():
 	return "Still standing: %d"%(ours().size()+near(w.CROWN,14.).size())
 func ratio():return clampf(float(s().timer)/(secs()*HZ),0.,1.)
 func hint():
-	return "" if s().timer<line0()*HZ else "Bloom heals a whole group. Ward turns blows aside."
+	return "" if s().timer<line0()*HZ else "Heal helps a whole group. Shield halves the damage."

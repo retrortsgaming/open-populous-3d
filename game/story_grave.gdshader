@@ -1,5 +1,6 @@
 shader_type spatial;
 render_mode diffuse_burley;
+#include "res://land_air.gdshaderinc"
 // The coat on the hill. Its straw-yellow turf takes the green of the slope,
 // and the baked rim goes over into it. edge is where the rim begins.
 uniform sampler2D map:source_color,filter_linear_mipmap_anisotropic;
@@ -25,4 +26,5 @@ void fragment(){
 	ROUGHNESS=.92;
 	SPECULAR=.15;
 	EMISSION=ALBEDO*bounce.rgb*.05;
+	EMISSION+=land_air(VERTEX,VIEW,VIEW_MATRIX);
 }

@@ -1,5 +1,6 @@
 shader_type spatial;
 render_mode cull_disabled;
+#include "res://land_air.gdshaderinc"
 
 // UV follows one piece of timber at a time, in metres along its axis
 // and turns around it. The seed belongs to this cut, never the camera.
@@ -39,4 +40,5 @@ void fragment() {
 	ALBEDO = albedo;
 	ROUGHNESS = .87;
 	SPECULAR = .155;
+	EMISSION+=land_air(VERTEX,VIEW,VIEW_MATRIX);
 }

@@ -20,6 +20,7 @@ const NOTICE=40      # one second under a watchful eye
 const LIGHTING=120   # three seconds at the wall
 const HUSH=12.       # a silenced lookout, in seconds
 const BLAZE=960      # a set fire burns at most 24 s, or until put out
+const POST_BLAZE=400  # a lookout is a small roof on poles: ten seconds
 const SCORCH=3.      # health a second on top of the ordinary roof fire
 const NEAR_HERO=1.8
 const NEAR_SPY=1.8
@@ -36,6 +37,7 @@ var g
 var w
 var agents={}
 var blazes={}
+var posts={}         # the same for a lookout that belongs to no village site
 var hushed={}
 const NO_PLAN={}
 const LOOK=8         # ticks between two looks around
@@ -90,7 +92,7 @@ func worn(u)->int:
 func state_name(u):
 	if !u.act.is_empty():
 		if u.index<u.route.size():return "On the way in"
-		return "Silencing the lookout" if u.act.kind=="tower" else "Setting the fire"
+		return "Setting the fire"
 	if u.suspect>0 and u.coat:return "Somebody is staring"
 	if u.coat:return "In disguise"
 	if g.tick_count<u.found_until:return "Found"
@@ -99,7 +101,7 @@ func state_name(u):
 func advice(crew):
 	if crew.any(func(u):return u.suspect>0):return "Somebody is staring. Walk away before the ring closes."
 	if crew.any(func(u):return !u.act.is_empty()):return "Stay out of sight. Navigators, manned lookouts, patrols and campfire guards see through the coat."
-	if crew.all(func(u):return u.coat):return "Right-click a rival roof to set it on fire, or a lookout to silence it for twelve seconds."
+	if crew.all(func(u):return u.coat):return "Right-click an enemy house or lookout to set it on fire. A burning lookout does not shoot for twelve seconds."
 	return "Your spy changes coat after two quiet seconds with nobody hostile close by."
 
 func passes_for_ours(u):
@@ -124,14 +126,20 @@ func target(kind,id):
 	return t if t and t.hp>.0 and t.team>=0 else null
 
 func refusal(u,kind,o):
-	if !o or o.team==u.team:return "Choose a rival building."
+	if !o or o.team==u.team:return "Choose an enemy building."
 	if kind=="site":
 		if o.kind=="hearth":return "Their hearth is never left alone. Choose another roof."
 		if o.kind=="lookout":return ""
-		if g.rites.fires.burning("site",o.id):return "That roof is already burning."
+		if o.kind not in g.rites.fires.SITE_ROOFS:return "That will not burn. Choose a house, a hall or a lookout."
+		if aflame("site",o.id):return "That roof is already burning."
 		if g.rites.fires.rainy():return "Nothing catches in the rain."
 		if g.rites.fires.soaked(o.p):return "The walls are too wet to burn."
 	return ""
+
+# A roof that glows because the house is badly hurt can still be set on fire.
+func aflame(domain,id)->bool:
+	var f=g.rites.fires
+	return f.burning(domain,id) and !(f.roofs[domain][id].has("heat") and f.roofs[domain][id].age>=f.HELD)
 
 func edge(u,o,kind):
 	var r=o.r if kind=="site" else .52
@@ -198,6 +206,7 @@ func direct(screen,p)->bool:
 	return send(crew,pair[0],pair[1])
 
 func send(crew,kind,o)->bool:
+	if g.orders.hold("sabotage",null,kind,false,o.id):return crew.size()==g.chosen.size()
 	if g.get("journal_hook"):g.trace_intent("sabotage",null,kind,false,o.id)
 	var alone=crew.size()==g.chosen.size()
 	var sent=0
@@ -216,7 +225,7 @@ func send(crew,kind,o)->bool:
 	g.marking=1.25
 	g.mixbus.pick("move")
 	g.mixbus.say(ROLE)
-	g.inform("Silencing the lookout" if kind=="tower" else "Setting a fire   /   Walk in, three seconds at the wall, walk out",2.6)
+	g.inform("Setting a fire   /   Walk in, three seconds at the wall, walk out",2.6)
 	return alone
 
 func pointer_kind(screen,p)->String:
@@ -260,6 +269,7 @@ func bare(u,ticks=EXPOSED):
 
 # Somebody saw through it. The job is over and everybody may strike.
 func found(u,by):
+	leave_torch(u)
 	drop(u)
 	if !bare(u):return
 	tally.found[u.team]+=1
@@ -273,11 +283,26 @@ func found(u,by):
 	else:
 		g.mixbus.fx("warn",.5,3.)
 		g.mixbus.say("stranger",true)
-		g.inform({"hero":"Your Navigator found a stranger in your colours!","spy":"Your spy knew the trick. A rival spy is found!","post":"Your lookout found a stranger in your colours!",
-			"fire":"A stranger by your campfire. Rival spy found!","patrol":"Your patrol stopped a rival spy!"}.get(by,"A rival spy is found!"),3.6)
+		g.inform({"hero":"Your Navigator found a stranger in your colours!","spy":"Your spy knew the trick. An enemy spy is found!","post":"Your lookout found a stranger in your colours!",
+			"fire":"A stranger by your campfire. Enemy spy found!","patrol":"Your patrol stopped an enemy spy!"}.get(by,"An enemy spy is found!"),3.6)
 
 func wounded(u):
-	if u.role==ROLE and u.hp>.0:found(u,"hit") if u.coat else drop(u)
+	if u.role!=ROLE or u.hp<=.0:return
+	leave_torch(u)
+	if u.coat:found(u,"hit")
+	else:drop(u)
+
+# Struck down at the wall. The torch stays where it was put.
+func fallen(u):
+	if u.role==ROLE:leave_torch(u)
+
+# From half way on the wall itself is alight, whatever becomes of the spy.
+func leave_torch(u):
+	var job=u.get("act",{})
+	if job.is_empty() or job.left>LIGHTING/2 or u.index<u.route.size():return
+	var o=target(job.kind,job.id)
+	u.act={}
+	if o and o.team!=u.team:kindle(u,job.kind,o)
 
 # ---- who is looking -----------------------------------------------------
 
@@ -375,37 +400,63 @@ func labour(u):
 		return
 	u.yaw=rotate_toward(u.yaw,g.combat.facing(u,o),.24)
 	g.place_unit(u)
-	if job.left==LIGHTING:g.mixbus.spot("spytorch" if job.kind=="site" else "sx_spark",u.p,.46 if job.kind=="site" else .3,.5,640000+u.id)
+	if job.left==LIGHTING:g.mixbus.spot("spytorch",u.p,.46,.5,640000+u.id)
 	job.left-=1
 	pose(u)
 	if job.left>0:return
 	u.act={}
 	g.combat.idle(u,.2)
-	if job.kind=="tower":silence(u,o)
-	else:ignite(u,o)
+	kindle(u,job.kind,o)
 	bare(u)
+
+# A lookout goes dark at once and burns if it is dry. The fire itself belongs
+# to the building: nothing here asks for the spy again.
+func kindle(u,kind,o):
+	if kind!="tower":
+		ignite(u,"site",o)
+		return
+	silence(u,o)
+	var s=g.village.registry.get(o.site) if o.get("site",0) else null
+	if s:ignite(u,"site",s)
+	else:ignite(u,"tower",o)
 
 func pose(u):
 	var t=1.-float(u.act.left)/LIGHTING
 	if u.anim.current_animation!="renew":u.anim.play("renew",.18,.03)
 	u.anim.seek(.31*smoothstep(.0,.3,t)+.018*sin(t*19.),false)
 
-func ignite(u,s):
-	g.rites.fires.strike("site",s,"torch")
-	if !g.rites.fires.burning("site",s.id):
-		if !u.team:g.reject("The fire would not take.")
+func ignite(u,domain,s):
+	var post=domain=="tower" or s.kind=="lookout"
+	g.rites.fires.strike(domain,s,"torch")
+	if !g.rites.fires.burning(domain,s.id):
+		if post:
+			g.rites.fires.extinguish_at(s.p,900000+s.id)
+			g.inform("Too wet to burn. The lookout is dark for twelve seconds." if !u.team else "Your lookout has gone dark!",3.)
+		elif !u.team:g.reject("The fire would not take.")
 		return
-	blazes[s.id]={"since":g.tick_count,"side":u.team}
+	(blazes if domain=="site" else posts)[s.id]={"since":g.tick_count,"side":u.team}
 	tally.lit[u.team]+=1
-	g.village.damage(s,18.,(s.p-u.p).normalized()*.4,"smoulder",true)
+	harm(domain,s,18.,(s.p-u.p).normalized()*.4,"smoulder")
 	s.touched=g.elapsed
 	g.mixbus.spot("spythatch",s.p,.6,.4,430000+s.id)
+	if post:
+		if !u.team:
+			g.mixbus.say("spylit",true)
+			g.inform("The lookout is burning and cannot shoot for twelve seconds.",3.)
+		else:
+			g.mixbus.say("danger",true)
+			g.inform("Someone set fire to your lookout!",4.2)
+		return
 	if !u.team:
 		g.mixbus.say("spylit",true)
 		g.inform("The roof has caught. Bring your spy home.",3.)
 	else:
 		g.mixbus.say("danger",true)
 		g.inform("Someone set fire to your "+A.ACTIONS[s.kind].title.to_lower()+". Builders can put it out.",4.2)
+
+func harm(domain,s,amount,push,cause):
+	if domain=="site":g.village.damage(s,amount,push,cause,true)
+	else:g.combat.watch.damage(s,amount,push,cause,true)
 
 func silence(u,t):
 	hushed[t.id]=g.tick_count+roundi(HUSH*40.)
@@ -414,24 +465,30 @@ func silence(u,t):
 	t.aim_age=.0
 	t.timer=.0
 	tally.silenced[u.team]+=1
-	g.rites.fires.extinguish_at(t.p,900000+t.id)
-	if !u.team:g.inform("The lookout is dark for twelve seconds.",3.)
-	else:g.inform("Your lookout has gone dark!",3.)
 
 # The flame is an ordinary roof fire. A repair, rain or a wave puts it
 # out. Left alone it is fed for as long as the arson lasts.
 func smoulder():
-	for id in blazes.keys():
-		var b=blazes[id]
-		var s=g.village.registry.get(id)
-		var roof=g.rites.fires.roofs.site.get(id)
-		if !s or s.state=="ruin" or !roof or roof.out>.0 or g.tick_count-b.since>=BLAZE:
-			blazes.erase(id)
+	_feed("site",blazes)
+	_feed("tower",posts)
+
+func _feed(domain,rows):
+	for id in rows.keys():
+		var b=rows[id]
+		var s=g.rites.fires.owner(domain,id)
+		var roof=g.rites.fires.roofs[domain].get(id)
+		if !s or s.get("state","")=="ruin" or !roof or roof.out>.0 or g.tick_count-b.since>=(POST_BLAZE if domain=="tower" or s.kind=="lookout" else BLAZE):
+			rows.erase(id)
+			continue
+		# No longer an enemy building (a turned lookout in mission 6): it is put out.
+		if s.team!=1-b.side:
+			g.rites.fires.quench(domain,id)
+			rows.erase(id)
 			continue
 		if roof.age>4.:roof.age-=3.
 		if (g.tick_count-b.since)%40==39:
-			var last=g.village.health(s)<=SCORCH
-			g.village.damage(s,SCORCH,Vector2.ZERO,"fire" if last else "smoulder",true)
+			var left=g.village.health(s) if domain=="site" else s.hp
+			harm(domain,s,SCORCH,Vector2.ZERO,"fire" if left<=SCORCH else "smoulder")
 
 # ---- the rival ----------------------------------------------------------
 
@@ -509,7 +566,7 @@ func flee(u):
 # ---- step, drawing and saves --------------------------------------------
 
 func step():
-	if !blazes.is_empty():smoulder()
+	if !blazes.is_empty() or !posts.is_empty():smoulder()
 	for id in hushed.keys():
 		if hushed[id]<=g.tick_count:hushed.erase(id)
 	if agents.is_empty():return
@@ -549,13 +606,21 @@ func render(dt):
 		f.mat.set_shader_parameter("banner",hue)
 	for id in agents:
 		var u=g.by_id(id)
-		if u and u.has("kit"):Kit.brand(u,g,!u.act.is_empty() and u.act.get("kind","")=="site" and u.act.left<LIGHTING,dt)
+		if u and u.has("kit"):Kit.brand(u,g,!u.act.is_empty() and u.act.left<LIGHTING,dt)
+
+# A building can fall in the same tick, before smoulder() has looked again.
+func standing(domain,rows):
+	var kept={}
+	for id in rows:
+		if g.rites.fires.owner(domain,id):kept[id]=rows[id].duplicate()
+	return kept
 
 func snapshot():
-	return {"rev":1,"blazes":blazes.duplicate(true),"hushed":hushed.duplicate(),"tally":tally.duplicate(true)}
+	return {"rev":1,"blazes":standing("site",blazes),"posts":standing("tower",posts),"hushed":hushed.duplicate(),"tally":tally.duplicate(true)}
 
 func restore(row):
 	blazes=row.get("blazes",{}).duplicate(true)
+	posts=row.get("posts",{}).duplicate(true)
 	hushed=row.get("hushed",{}).duplicate()
 	tally=row.get("tally",{"lit":[0,0],"silenced":[0,0],"found":[0,0]}).duplicate(true)
 	fades.clear()
@@ -593,6 +658,13 @@ static func valid_snapshot(row,data)->bool:
 	for id in row.blazes:
 		var b=row.blazes[id]
 		if !sites.has(id) or !(b is Dictionary) or !Fields.integer(b.get("since"),0,tick) or tick-b.since>BLAZE or b.get("side") not in [0,1]:return false
+	# Saves from before lookouts burned have no posts.
+	var towers={}
+	for t in data.climate.towers:towers[t.id]=t
+	if !(row.get("posts",{}) is Dictionary):return false
+	for id in row.get("posts",{}):
+		var b=row.posts[id]
+		if !towers.has(id) or !(b is Dictionary) or !Fields.integer(b.get("since"),0,tick) or tick-b.since>POST_BLAZE or b.get("side") not in [0,1]:return false
 	for id in row.hushed:
 		if !(id is int) or !Fields.integer(row.hushed[id],0,tick+roundi(HUSH*40.)):return false
 	for key in ["lit","silenced","found"]:

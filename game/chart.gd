@@ -5,11 +5,13 @@ extends SubViewport
 const CODE="""shader_type canvas_item;
 uniform sampler2D field:filter_linear,repeat_enable;
 uniform vec4 vent;
+uniform vec4 country=vec4(0.);
+uniform vec2 view=vec2(120.,88.);
 float at(vec2 p){return textureLod(field,p/vec2(256.,128.)+.5+.5/vec2(512.,256.),0.).r;}
 float hash(vec2 p){return fract(sin(dot(p,vec2(41.3,289.1)))*43758.5453);}
 float grain(vec2 p){vec2 i=floor(p);vec2 f=fract(p);f=f*f*(3.-2.*f);return mix(mix(hash(i),hash(i+vec2(1,0)),f.x),mix(hash(i+vec2(0,1)),hash(i+vec2(1,1)),f.x),f.y);}
 void fragment(){
-	vec2 p=(UV-.5)*vec2(120.,88.);
+	vec2 p=(UV-.5)*view;
 	float h=at(p);
 	vec2 e=vec2(.55,0.);
 	vec2 g=vec2(at(p+e.xy)-at(p-e.xy),at(p+e.yx)-at(p-e.yx))/1.1;
@@ -18,6 +20,7 @@ void fragment(){
 	land=mix(land,vec3(.56,.57,.29),smoothstep(.7,1.5,h));
 	land=mix(land,vec3(.52,.47,.40),smoothstep(1.55,2.5,h+.5*(n-.5)));
 	land=mix(land,vec3(.80,.79,.75),smoothstep(3.1,4.4,h));
+	land=mix(land,country.rgb*(.55+.95*dot(land,vec3(.3,.5,.2))),country.a);
 	land*=.88+.24*n;
 	float slope=length(g);
 	land=mix(land,vec3(.40,.34,.27),smoothstep(.7,1.7,slope)*.75);
@@ -35,6 +38,10 @@ void fragment(){
 	c*=1.-.34*smoothstep(.35,1.6,shade0);
 	COLOR=vec4(c,1.);
 }"""
+# Sand and steppe stay darker and less yellow than they are, or the gold tribe is lost on them.
+# Sand, snow, ash and fallen leaves on the maps of a shared match. All other
+# worlds keep the green land.
+const COUNTRY={"desert":Color(.72,.54,.42,.84),"snow":Color(.86,.91,.97,.86),"volcano":Color(.38,.34,.33,.80),"autumn":Color(.72,.44,.20,.72),"steppe":Color(.54,.52,.33,.80)}
 var world
 var mat
 var trees
@@ -68,6 +75,8 @@ func follow(w):
 		stamp=-1
 		tick=0
 		mat.set_shader_parameter("field",w.tex)
+		mat.set_shader_parameter("view",w.view)
+		mat.set_shader_parameter("country",COUNTRY.get(w.match_map.get("land",""),Color(0,0,0,0)) if w.match_map else Color(0,0,0,0))
 		mat.set_shader_parameter("vent",Vector4(w.VENT.x,w.VENT.y,1.,0.))
 	if tick%12!=1 and stamp>=0:return
 	var count=w.props.size()
@@ -76,7 +85,8 @@ func follow(w):
 		var spots=PackedVector2Array()
 		var last={}
 		for o in w.props:
-			var p=(o.p/Vector2(120,88)+Vector2(.5,.5))*Vector2(size)
+			if o.get("cleared",false):continue
+			var p=(o.p/w.view+Vector2(.5,.5))*Vector2(size)
 			var cell=Vector2i(p/13.)
 			if last.has(cell):continue
 			last[cell]=true

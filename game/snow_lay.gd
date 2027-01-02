@@ -162,8 +162,8 @@ func survey(burning:Dictionary)->Dictionary:
 		if near0!=null:
 			h[2]=(near0-h[0]).normalized()
 			doors.append([h[0]+h[2]*h[1]*1.02,h[0],h[1],-1])
-	for team in 2:
-		var home=[g.BASE,g.RED][team]
+	for team in g.tribes.n:
+		var home=g.world.homes[team]
 		var hub=null
 		for d in doors:
 			if d[1]==home:hub=d[0]+(d[0]-d[1]).normalized()*.5
@@ -178,7 +178,7 @@ func survey(burning:Dictionary)->Dictionary:
 		# Up to the lookouts, where the crew climbs.
 		for t in g.climate.towers:
 			var foot=t.get("hatch_p",t.p)
-			if t.get("red",false)==(team==1) and foot.distance_to(hub)<14. and foot!=t.p:ways.append([foot,hub,.14,.66])
+			if (t.get("dye",0)==team if g.shared else t.get("red",false)==(team==1)) and foot.distance_to(hub)<14. and foot!=t.p:ways.append([foot,hub,.14,.66])
 	# From one fire to the next, and from a fire down to the boat beside it.
 	for i in spots.size():
 		var next=nearest(spots[i],spots.slice(i+1),12.)
@@ -450,7 +450,7 @@ func step(dt:float,instant=false):
 	if moving or shown==0:_show()
 
 func _mark(burning)->int:
-	var n=(g.cinema.boats.size()*86028121 if on_stage() else 0)+stage_props.size()*7919+burning.size()*104729+w.occupied.size()*1299709+g.climate.woods.size()*31+w.tale_ways.size()*7433+shores().size()*15485863
+	var n=(g.cinema.boats.size()*86028121 if on_stage() else 0)+stage_props.size()*7919+burning.size()*104729+w.occupied.size()*1299709+w.clearings.size()*32452843+g.climate.woods.size()*31+w.tale_ways.size()*7433+shores().size()*15485863
 	if g.get("village"):
 		for s in g.village.sites:n+=s.id*(3 if s.state=="ruin" else 1)*613
 	for p in burning:n+=roundi(p.x*37.)+roundi(p.y*53.)*401

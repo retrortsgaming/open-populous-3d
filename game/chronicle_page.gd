@@ -354,7 +354,7 @@ func match_page(x,top):
 		h.brush.draw_arc(p,17.6,0.,TAU,48,Color(ink0,.5),1.2,true)
 		h.rail.gold.gate_pip(p,gate.own)
 		h.label(menu.carved,gate.name,p.x,top+438,17,menu.INKED,1,step-6.)
-		h.label(h.font,"Yours" if gate.own>0 else ("Rival" if gate.own<0 else "Neutral"),p.x,top+457,15,Color("1d5585") if gate.own>0 else (Color("8a1f12") if gate.own<0 else menu.SOFT_INK),1,step-6.)
+		h.label(h.font,"Yours" if gate.own>0 else ("Enemy" if gate.own<0 else "Neutral"),p.x,top+457,15,Color("1d5585") if gate.own>0 else (Color("8a1f12") if gate.own<0 else menu.SOFT_INK),1,step-6.)
 
 # A lost match is a page too: a cold lantern, one honest line and the way back.
 func lose(x,y):
@@ -384,7 +384,7 @@ func lose(x,y):
 	if story and book.practice():h.label(h.strong,book.result_line(),x0,top+266,15,Color("8a1f12"),0,336)
 	elif story and book.mission:h.label(h.strong,"You reached    /    "+("The wait" if book.mission.silent() else book.mission.headline()),x0,top+266,15,Color("7a3b16"),0,336)
 	var rows=[[str(g.dead),"foes fallen"],[str(g.player_count),"people left"]]
-	if !story and g.expedition and g.tide:rows.push_front(["%d to %d"%[g.tide.score[0],g.tide.score[1]],"tides won"])
+	if !story and g.expedition and g.tide and !g.shared:rows.push_front(["%d to %d"%[g.tide.score[0],g.tide.score[1]],"tides won"])
 	elif story:rows.push_front(["%d of %d"%[book.mission.phase_index()+1 if book.mission else 1,book.mission.phase_count() if book.mission else 1],"part of the chapter"])
 	else:rows=[["%d of %d"%[g.gates.filter(func(q):return q.own>0).size(),g.gates.size()],"gates held"],[str(g.wave),"raids met"]]+rows
 	facts(rows,x,top+320-cut,540.)

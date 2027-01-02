@@ -1,6 +1,6 @@
 extends RefCounted
-# "Show me". Low over the water past hull after hull, all dark. Then one sail
-# drops open, and the next, and the next. And then somebody asks a question, and
+# "Show me". Low over the water past hull after hull, every sail rolled up and tied. Then
+# one drops open, and the others follow it like a wave. And then somebody asks a question, and
 # behind the sea a light goes up that belongs to none of them.
 const S=preload("res://stagecraft.gd")
 const K=preload("res://stagecraft_b.gd")
@@ -26,14 +26,15 @@ static func run(c):
 	no_outlines(c,bay.p)
 	# The headland of the last picture is looked for now, not in the middle of the scene.
 	var spot=V.lookout(c,g.BASE,13.,2.8,B.sun_side(c))
-	# One long line, bows to the beach.
+	# Two long files, bows to the beach, a boat's length of water behind each stern.
 	var line=[]
 	for i in n:
-		var q=V.off(c,bay.berth,sea,1.7+2.25*i,side,1.05*sin(i*1.9)+.1)
+		var q=V.off(c,bay.berth,sea,1.7+4.8*(i/2)+1.9*(i%2),side,(1.45 if i%2 else -1.35)+.2*sin(i*1.9))
 		var b=c.boat(q,-sea,{"sail":.0,"lantern":false})
-		c.board(c.actor(["person","villager","woman"][i%3],0,q),b,0,"row")
+		var hand=c.actor(["person","villager","woman"][i%3],0,q)
+		c.board(hand,b,0,"bench")
 		if i%2==0:c.board(c.actor(["child","elder","woman"][i%3],0,q),b,1,"bench")
-		line.append({"b":b,"art":signed(c,b)})
+		line.append({"b":b,"art":signed(c,b),"rope":K.at_the_line(c,b,hand)})
 		c.sail(b,V.off(c,q,sea,-1.05),13.,"out")
 	var p:Vector2=V.off(c,bay.p,sea,.25)
 	var hanne=c.actor("mother",0,p,K.HANNE.merged({"face":sea,"pose":"hips"}))
@@ -76,17 +77,19 @@ static func run(c):
 	await c.wait(.4)
 	c.music("m_end_m08",.6,.4)
 	for i in n:
-		drop_open(c,line[i].b,line[i].art,-side,1.1)
+		drop_open(c,line[i].b,line[i].art,-side,1.45,line[i].rope,i<4 or i%3==0)
 		if i==0:
 			c.pose(hanne,"stand",.8)
+			# The first one opens before the words, all of them are open under "three lanterns".
+			await c.wait(.9)
 			c.say("wonv8")
-			await c.wait(1.2)
+			await c.wait(.1)
 		elif i==2:c.pose(kid,"cheer",.6)
 		elif i==4:
 			# Not all of them, and not all at once.
 			for k in folk.size():
 				if k%3!=1:V.later(c,.35*(k%5)+.1*k,func():c.pose(folk[k],["wave","cheer","wave"][k%3],.8))
-		await c.wait(maxf(.38,.86-.07*i))
+		await c.wait(.13+.04*(i%2))
 	await c.until(func():return c.voice_until+.15<c.t and c.t>=c.move.t0+9.2,10.)
 
 	# 4. The two who don't speak look at the same thing. From behind them on the grass:
@@ -156,30 +159,32 @@ static func run(c):
 
 # Our three lanterns are painted on the cloth from the start: only their light comes up
 # when the sail has dropped. The sun of the shipped sail never shows here.
-static var cloth
 static func signed(c,b)->Dictionary:
 	var art=K.painted(c,b)
-	if cloth==null:
-		cloth=Shader.new()
-		cloth.code=art.mat.shader.code.replace("uniform float lit=0.;","uniform float lit=0.;\nuniform float glim=0.;").replace("EMISSION+=sail*lit*(","EMISSION+=sail*lit*glim*(")
-	art.mat.shader=cloth
-	art.mat.set_shader_parameter("lit",1.)
+	sail_at(art,b,.0,null)
 	return art
 
-static func drop_open(c,b,art:Dictionary,to:Vector2,secs:float):
+# loud: a dozen sails are heard as a few.
+static func drop_open(c,b,art:Dictionary,to:Vector2,secs:float,rope:Dictionary={},loud:bool=true):
 	var t0=c.t
 	var light=beside(c,b,to,.0)
-	K.cue(c,"sail_drop%d"%(1+c.rng.randi()%3),b,.6)
-	while c.running() and c.t<t0+secs:
-		sail_at(art,b,c.eased("out",(c.t-t0)/secs),light)
+	K.slip_line(c,rope)
+	var heard=!loud
+	while c.running() and c.t<t0+secs+.7:
+		if !heard and c.t>t0+.2*secs:
+			heard=true
+			K.cue(c,"sail_drop%d"%(1+c.rng.randi()%3),b,.6)
+		sail_at(art,b,(c.t-t0)/secs,light)
 		await c.beat
-	sail_at(art,b,1.,light)
+	sail_at(art,b,2.,light)
 
+# k may run past 1: the lanterns come up in cloth that already stands in the wind.
 static func sail_at(art:Dictionary,b,k:float,light):
-	K.open_sail(b,art,k)
+	K.open_sail(b,art,minf(k,1.))
 	art.mat.set_shader_parameter("lit",1.)
-	art.mat.set_shader_parameter("glim",lerpf(.12,1.,smoothstep(.45,1.,k)))
-	if light:light.energy=.8*k
+	var glow=smoothstep(.78,1.4,k)
+	art.mat.set_shader_parameter("glim",lerpf(.08,1.,glow))
+	if light:light.energy=.8*glow
 
 # The warm light of a sail stands beside the boat. Inside the hull it touched the
 # canvas and burnt a white spot into it. to: the way from the boat to the lens.

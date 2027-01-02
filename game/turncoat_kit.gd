@@ -7,7 +7,7 @@ const Yard=preload("res://boatyard.gd")
 const PLUM=Color("5a2f6b")
 const DUSK=Color("3a2148")
 const PITCH=Color("2a1d20")
-const TEAM=[Color("1e4996"),Color("b63620")]
+const TEAM=[Color("1e4996"),Color("b63620"),Color("23934a"),Color("dba02a")]
 
 static func skin_of(c,rings,from,to,n,tone,hem=null):
 	# rings are [y, radius x, radius z, push z]. Zero angle looks forward.
@@ -28,7 +28,7 @@ static func skin_of(c,rings,from,to,n,tone,hem=null):
 
 static func make(c):
 	if c.meshes.has("cowl0"):return
-	for team in 2:
+	for team in TEAM.size():
 		# A deep hood in plum with one narrow band of the wearer's own side,
 		# and a scarf over nose and mouth.
 		c.start("cowl"+str(team))

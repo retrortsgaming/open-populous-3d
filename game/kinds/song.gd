@@ -20,7 +20,7 @@ const MOUTHS=[
 	[Vector2(-28,-7),Vector2(-8,-8),Vector2(-19,-20)]]
 const NEAR=4.6
 const EVERY=14       # seconds between two lines
-const PLAIN=45       # seconds until somebody is sure which way it was
+const PLAIN=25       # seconds until somebody is sure which way it was
 const LETTERS="abc"
 var ear
 var glow             # the light where he sings: two cards and a lamp
@@ -147,7 +147,12 @@ func target():
 	if fork()==0:return here()
 	return truth().p if certain() else here()
 func headline():return "" if fork()<3 or aux("sung")==0 else "He stopped"
+# At the last mouth all six have to stand there, and he has to have sung.
+func arrived():
+	if fork()<3 or aux("sung")==0 or s().clock<aux("sung")+roundi(span(3)*HZ):return 0
+	return near(site(),5.3).size()
 func hint():
+	if arrived()>0:return "This is the right way. Bring all %d of ours here."%int(task().n)
 	if fork()==0:return "Bring six people to the %s. Stand still and listen."%("light in the fog" if Looks.on("song_fog") else "fork")
 	if certain():return "The sound came from the marked mouth. Take all six there."
 	if fork()==3 and aux("sung")>0 and ringing()<0.:return "He broke off. Which way was it? Take all six there."
@@ -155,6 +160,7 @@ func hint():
 	return "Follow the singing. The echo comes later and thinner."
 func progress():
 	if fork()==0:return "Into the fog"
+	if arrived()>0:return "%d of %d here"%[mini(int(task().n),arrived()),int(task().n)]
 	return "Turning %d / 3"%fork()
 func ratio():return (s().count+(.5 if fork()>0 and !silent() else 0.))/3.5
 func working():return ringing()>=0. or !s().foes.is_empty()

@@ -31,6 +31,7 @@ const ART={
 	"mender":preload("res://sigils/mender.svg"),
 	"work":preload("res://sigils/work.svg"),
 	"turncoat":preload("res://sigils/turncoat.svg"),
+	"mage":preload("res://sigils/mage.svg"),
 	"dyehouse":preload("res://sigils/dyehouse.svg"),
 	"boatyard":preload("res://sigils/boatyard.svg"),
 	"veil":preload("res://sigils/veil.svg"),

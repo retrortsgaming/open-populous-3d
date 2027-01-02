@@ -248,13 +248,26 @@ func target():
 func headline():return "The lamp turns round" if aux("climb")>0 else ""
 func progress():
 	if down():return "Someone is down"
-	return "%d / %d across"%[s().count,task().n]
+	if aux("climb")>0 or aux("back")==1 or total<=0.:return "%d of %d across"%[s().count,task().n]
+	return "Party %d at %d%%, %d of %d"%[party()+1,roundi(100.*gone(party())/total),s().count,task().n]
+# Whoever is on the road and has soldiers right in front of them.
+func halted():
+	for k in party()+1:
+		if k==party() and aux("back")==1 or members(k).is_empty():continue
+		if foes(Oracle.along(line,gone(k)),4.4)>0:return true
+	return false
 func ratio():return clampf(s().count/float(task().n),0.,1.)
-func banner():return "Under attack" if !s().foes.is_empty() else ""
+func banner():
+	if aux("climb")>0 or line.is_empty():return ""
+	if down():return "Stand beside the one who sat down. They'll get up again."
+	if halted():return "They have stopped. Clear the soldiers off the road in front of them."
+	if !s().foes.is_empty():return "Under attack"
+	return "The lamp goes back for party %d of %d"%[party()+1,parties()] if aux("back")==1 else ""
 func working():return aux("climb")>0 or aux("back")==1 and s().foes.is_empty()
 func hint():
 	if aux("climb")>0:return "Everyone is across. He isn't coming down. He's going up."
 	if down():return "Stand beside the one who sat down. They'll get up again."
+	if halted():return "They walk on when no soldier is close to them. Clear the road in front of them."
 	if !s().foes.is_empty():return "Trance turns the men who chase them. Tempest closes the road behind them."
 	if aux("back")==1:return "He's gone back for the next ones. Cover East until they set out."
 	return ""

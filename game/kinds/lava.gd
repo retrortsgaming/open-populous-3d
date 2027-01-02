@@ -334,7 +334,7 @@ func ratio():
 	return clampf(sum*.5,0.,1.)
 func hint():
 	for k in SIDES:
-		if !home0(k) and head(k).at==0 and tip(k).distance_to(head(k).p)<11.:return "The lava is close to the other houses. Undertow, Terrace or Earthquake at its tip stops it."
+		if !home0(k) and head(k).at==0 and tip(k).distance_to(head(k).p)<11.:return "The lava is close to the other houses. Undertow, Flatten Land or Earthquake at its tip stops it."
 	return ""
 func banner():
 	for k in SIDES:

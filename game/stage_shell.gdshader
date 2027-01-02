@@ -1,5 +1,6 @@
 shader_type spatial;
 render_mode diffuse_burley;
+#include "res://land_air.gdshaderinc"
 uniform float lit=0.;
 float hash(vec2 p){vec3 z=fract(vec3(p.xyx)*vec3(.1031,.1030,.0973));z+=dot(z,z.yzx+33.33);return fract((z.x+z.y)*z.z);}
 float noise(vec2 q){vec2 i=floor(q);vec2 f=fract(q);f=f*f*(3.-2.*f);
@@ -15,4 +16,5 @@ void fragment(){
 	ROUGHNESS=.42;
 	SPECULAR=.45;
 	EMISSION=vec3(1.,.42,.12)*c*lit*(.30+.35*(1.-band))*(1.-.6*UV.y);
+	EMISSION+=land_air(VERTEX,VIEW,VIEW_MATRIX);
 }

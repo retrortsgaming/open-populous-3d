@@ -1,5 +1,6 @@
 shader_type spatial;
 render_mode cull_disabled;
+#include "res://land_air.gdshaderinc"
 varying vec3 local;
 
 void vertex() {
@@ -45,4 +46,5 @@ void fragment() {
 	ROUGHNESS=.865;
 	SPECULAR=.139;
 	EMISSION=ALBEDO*.055;
+	EMISSION+=land_air(VERTEX,VIEW,VIEW_MATRIX);
 }

@@ -316,7 +316,7 @@ func arms_down():
 # The hips follow the trajectory of the throw, as in every flight. The rest
 # turns over them, and the wind of the fall tears at hands and feet. It hardly
 # lifts them: more of that slows the turning.
-func tumble():
+func tumble(rounds=2):
 	before=points.duplicate()
 	normal=points[0].normalized()
 	var t=age-loose_at
@@ -330,7 +330,7 @@ func tumble():
 		for i in [5,8,11,14]:
 			var beat=(t+j*STEP)*(9.+i%4*1.7)+i*2.1+actor.id
 			points[i]+=(normal*(1.6*wind)+(ahead*sin(beat)+side*cos(beat*.83))*(6.+7.*wind))*(STEP*STEP*growth)
-		constrain(2)
+		constrain(rounds)
 		# Until the bird is clear of them.
 		if t<.3:arms_down()
 		drift((aim-points[0])*(.81 if j else .42))
@@ -431,7 +431,7 @@ func work(economy:bool,waterline:float,moving:bool):
 	if moving and (grip!=null or loose_at>=.0):
 		touched=0
 		if grip!=null:dangle()
-		else:tumble()
+		else:tumble(1 if economy else 2)
 		return
 	before=points.duplicate()
 	var pressure=1 if economy else 2

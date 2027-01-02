@@ -1,4 +1,5 @@
 shader_type spatial;
+#include "res://land_air.gdshaderinc"
 // What stands inside a house, and its floor (interiors.gd). One paint for all.
 // UV2.x is the light of the fire and the lamp of this room, worked out once when
 // the room was built. UV2.y is what burns by itself: embers, the panes of a lamp.
@@ -23,4 +24,5 @@ void fragment(){
 	EMISSION=paint*bounce.rgb*.09+paint*fire*UV2.x*beat*mix(.62,1.55,dark);
 	float hot=smoothstep(.03,.30,dot(paint,vec3(.45,.45,.1)));
 	EMISSION+=UV2.y*beat*mix(vec3(.55,.09,.008),vec3(1.9,.78,.17),hot)*mix(.8,1.35,dark);
+	EMISSION+=land_air(VERTEX,VIEW,VIEW_MATRIX);
 }

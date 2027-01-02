@@ -289,7 +289,7 @@ func _open(i,split=false):
 	var bow=false
 	for j in 4:
 		var u=null
-		if j==3 and g.player_count+g.training.size()+int(g.respawn>0)<g.limit:
+		if j==3 and g.omens.places()>0:
 			u=g.spawn(p,0,false,"slinger")
 			bow=u!=null
 		if u==null:
@@ -339,20 +339,32 @@ func calls():
 		if closed(i):list.append({"p":Prison.at(pen(i),.0,R),"h":1.6})
 	return list
 
+# Too few of ours over here for a gate, and nobody who can do it another way.
+func lacking():
+	var id=current()
+	return id!=null and v.short_handed(spot(id),Prison.NEED) and !near(spot(id),9.).any(func(u):return u.role in ["turncoat","mender"])
+
 func hint():
 	var id=current()
 	if id==null:return "They're running for their boats."
 	var i=index_of(id)
 	var p=spot(id)
+	if lacking():return v.more_over()
 	if aux("s%d"%i)>0:return "The Priest has their ear. Keep fighters back."
-	if near(p,7.).size()>0:
-		if !guards(i).is_empty() and foes(p,4.6)>0:return "Two guards at the gate. Drive them off, or send a Priest in alone."
-		if i==2:return "The stakes are set in rock. Earthquake will split it. Three people at the gate can do it by hand, slowly."
-		return "Keep three people at the gate for eight seconds, until it gives."
-	if i==0 and !g.get("covert"):return "Drive the guards away and keep three people at the gate for eight seconds."
-	return v.ScriptBook.POINTER.get(id,"")
+	# One thing at a time: first go there, then the soldiers, then the gate.
+	if near(p,9.).is_empty():
+		return ("Go to the marked prison. %d %s left to open."%[3-s().sub.size(),"is" if s().sub.size()==2 else "are"])+(" First beat the soldiers at its gate." if watchers(i)>0 else "")
+	if watchers(i)>0:return "First beat the soldiers at this gate. It opens only when none of them is left."
+	if i==2:return "Keep three people at this gate until it opens. Earthquake opens it at once."
+	return "Keep three people at this gate for eight seconds, until it opens."
 
-func progress():return "%d / 3 crews free"%s().sub.size()
+# Nothing has moved for a while: the one thing to do now stays on the bottom line.
+func banner():return hint() if v.tale.help_text()!="" else ""
+
+func progress():
+	var i=index_of(current()) if current()!=null else -1
+	if i>=0 and aux("w%d"%i)>0:return "%d of 3 free, gate %d of %d s"%[s().sub.size(),aux("w%d"%i)/HZ,WORK[i]/HZ]
+	return "%d of 3 crews free"%s().sub.size()
 func ratio():
 	var part=.0
 	for i in 3:
@@ -619,7 +631,4 @@ func _fade(k,root,lying,from):
 
 # Four hulls at each mooring. Manned ones show a lamp.
 func boats(_now):
-	var list=[]
-	for i in 3:
-		for k in 4:list.append(Shore.moored(i,k)+[false,.0 if closed(i) else .8,.0])
-	return list
+	return Shore.lying(v,range(3).map(func(i):return .0 if closed(i) else .8))

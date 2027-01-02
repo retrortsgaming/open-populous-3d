@@ -1,4 +1,5 @@
 shader_type spatial;
+#include "res://land_air.gdshaderinc"
 // See grey_wolf_painted.gdshader and hidden.gdshader.
 stencil_mode write, compare_always, 1;
 
@@ -55,4 +56,5 @@ void fragment() {
 	EMISSION+=weather.w*tint*.103+tint*eye*(.21+.227*weather.w)*(1.-weather.z);
 	ROUGHNESS=mix(.48,.869,fur);
 	SPECULAR=mix(.27,.12,fur);
+	EMISSION+=land_air(VERTEX,VIEW,VIEW_MATRIX);
 }

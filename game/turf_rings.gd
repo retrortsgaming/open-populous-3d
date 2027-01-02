@@ -6,7 +6,7 @@ const SHADER=preload("res://turf_rings.gdshader")
 const RINGS=[
 	{"stride":.40,"side":124,"band":Vector2(0.,25.),"size":1.,"blades":8},
 	{"stride":.86,"side":108,"band":Vector2(23.,46.),"size":1.75,"blades":7}]
-const SHARED=["spring","turf_sun","sites","site_count","aftermath_map","aftermath_live","aftermath_fade","trample","lay_map"]
+const SHARED=["spring","turf_sun","sites","site_count","yards","yard_ways","aftermath_map","aftermath_live","aftermath_fade","trample","lay_map"]
 var rings=[]
 
 func setup(w):
@@ -29,8 +29,8 @@ func setup(w):
 		for key in ["field","grain_table","currents","map_grassland"]:mat.set_shader_parameter(key,w.sea_mat.get_shader_parameter(key))
 		mat.set_shader_parameter("villages",Vector4(w.BASE.x+2.,w.BASE.y+1.15,w.RED.x-2.,w.RED.y+1.5))
 		mat.set_shader_parameter("basin",w.BASIN)
-		if w.stage_index>=0:
-			var tint=w.profile.ecology
+		if w.stage_index>=0 or !w.match_map.is_empty():
+			var tint=w.profile.ecology if w.stage_index>=0 else w.match_map.tint
 			mat.set_shader_parameter("tint",Vector3(tint[0],tint[1],tint[2]))
 		mat.set_shader_parameter("stride",ring.stride)
 		mat.set_shader_parameter("side_count",ring.side)

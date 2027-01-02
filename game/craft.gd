@@ -13,14 +13,11 @@ const FLINT=Color("98a3a2")
 const JADE=Color("4eaf8c")
 const SEAL=Color("d84223")
 var meshes={}
-var material=StandardMaterial3D.new()
+var material=ShaderMaterial.new()
 var builder
 var rng=RandomNumberGenerator.new()
 func _init():
-	material.vertex_color_use_as_albedo=true
-	material.vertex_color_is_srgb=false
-	material.roughness=.86
-	material.cull_mode=BaseMaterial3D.CULL_DISABLED
+	material.shader=preload("res://timber.gdshader")
 # Worn and carried pieces share the light of the people. Lumber, frames
 # and annexes stay on the plain timber material.
 const Looks=preload("res://looks.gd")
@@ -454,7 +451,7 @@ func style(u,short_game=false):
 # A Trance can reverse a livery while the rig is already posing. Reuse
 # the existing sockets. Re-equipping would add a second bow or pair of hands.
 func recolor(u,palette=-1):
-	if u.team not in [0,1] or u.hero or u.role=="echo" or !u.has("model") or !is_instance_valid(u.model):return
+	if u.team<0 or u.hero or u.role=="echo" or !u.has("model") or !is_instance_valid(u.model):return
 	var team=str(palette if palette in [2,3] else (1-u.team if u.get("coat",false) else u.team))
 	for item in u.model.find_children("*","MeshInstance3D",true,false):
 		var key=item.get_meta("livery","")
@@ -707,9 +704,11 @@ func survey(parent,w):
 	parent.add_child(line)
 	return line
 
+const DYED=[Color("19499f"),Color("983220"),Color("2a8a46"),Color("c08a1c")] # painted wood, by row
+const FLAGS=[Color("1e4996"),Color("b63620"),Color("23934a"),Color("dba02a")]
 func frame(parent,kind,scale0,team):
 	var pieces=[]
-	var col=Color("983220") if team else Color("19499f")
+	var col=DYED[maxi(0,team)]
 	var span=frame_size(kind)
 	var x=span.x
 	var z=span.z
@@ -798,6 +797,44 @@ func lumber(parent):
 	for tier in 5:pieces.append(spawn(parent,"rack"+str(tier)))
 	return pieces
 
+# One paint for the flags of the lodges and the washing of all houses.
+var cloth_paint
+func house_cloth()->ShaderMaterial:
+	if !cloth_paint:
+		cloth_paint=ShaderMaterial.new()
+		cloth_paint.shader=preload("res://house_cloth.gdshader")
+	return cloth_paint
+
+# points: a place for every corner. kind: who it belongs to, see house_cloth.gdshader.
+func sheet(points:PackedVector3Array,uv:PackedVector2Array,kind:PackedVector2Array,idx:PackedInt32Array,room:AABB)->ArrayMesh:
+	var n=PackedVector3Array()
+	n.resize(points.size())
+	n.fill(Vector3.BACK)
+	var arr=[]
+	arr.resize(Mesh.ARRAY_MAX)
+	arr[Mesh.ARRAY_VERTEX]=points
+	arr[Mesh.ARRAY_NORMAL]=n
+	arr[Mesh.ARRAY_TEX_UV]=uv
+	arr[Mesh.ARRAY_TEX_UV2]=kind
+	arr[Mesh.ARRAY_INDEX]=idx
+	var mesh=ArrayMesh.new()
+	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES,arr)
+	mesh.surface_set_material(0,house_cloth())
+	# The wind carries it further than it lies here.
+	mesh.custom_aabb=room
+	return mesh
+
+# The cloth on the pole of an expanded lodge, .57 long and .34 high.
+func weave_flag(team:int):
+	var idx=PackedInt32Array()
+	var uv=preload("res://pennons.gd").spread(.20,idx)
+	var points=PackedVector3Array()
+	var kind=PackedVector2Array()
+	for p in uv:
+		points.append(Vector3(.79+p.x*.57,1.684+p.y*.171,.2))
+		kind.append(Vector2(team,0))
+	meshes["lodge_flag"+str(team)]=sheet(points,uv,kind,idx,AABB(Vector3(.06,.9,-.5),Vector3(1.4,1.1,1.4)))
+
 func annex(parent,team):
 	var id="annex"+str(team)
 	if !meshes.has(id):
@@ -814,11 +851,10 @@ func annex(parent,team):
 				if j in [3,4]:continue
 				stick(d*.84+dy,e*.84+dy,.077,LIGHT if k==1 else WOOD)
 			stick(d*.86+Vector3.UP*.63,e*.86+Vector3.UP*.63,.041,BIND)
-		var hue=Color("b63620") if team else Color("1e4996")
 		stick(Vector3(.76,.67,.2),Vector3(.76,1.88,.2),.034,LIGHT)
-		for j in 8:
-			var x=.76+j*.058
-			var top=1.87-.03*sin(j*.91)
-			stick(Vector3(x,top,.2),Vector3(x,top-.31+.027*j,.2),.036,BONE if j==2 else hue,.03,4)
 		done(id)
-	return spawn(parent,id)
+		weave_flag(maxi(0,team))
+	var wall=spawn(parent,id)
+	var flag=spawn(wall,"lodge_flag"+str(maxi(0,team)))
+	flag.name="Flag"
+	return wall

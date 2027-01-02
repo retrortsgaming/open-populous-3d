@@ -18,43 +18,43 @@ const PARTS=["Gates","Tides","Controls","Travel","Orders","Magic","World","Defen
 const SCOPE=["THE TWIN GATES","THE LONG TIDE","BOTH MODES","THE LONG TIDE","BOTH MODES","BOTH MODES","BOTH MODES","THE LONG TIDE","THE OLD STONES"]
 const PAGES=[
 	[
-		["B   /   1","Press B to find a channel, then 1 for Upwell.","Click the gold ripple to raise a crossing."],
+		["B","Press B to find a channel, then choose Upwell.","Click the gold ripple to raise a crossing."],
 		["Select","Drag a box around people or click Army.","Right-click a gate on the minimap."],
-		["3   /   4","Skyfire strikes defenders. Bloom heals allies."],
+		["Powers","Skyfire strikes defenders. Heal gives health back."],
 		["Split up","Leave guards at the first gate. Drag a box","around a second group and take the other."],
 		["65 seconds","Keep both gates blue for 65 seconds.","Losing a gate resets the countdown."],
 		["Space","Return to the hearth. If it falls, you lose.","Gate towers shoot on their own. No crew needed."],
 		["Village","Shift + 1 places a lodge for four extra beds.","Shift + 2 trains a guardian with a bow."]],
 	[
 		["Shift + 1","Place a lodge for four beds. Use Shift + 4","on a finished lodge to add four more."],
-		["Alt + 2   /   K","Train a builder with Alt + 2. Press K or click","the timber count to select your builders."],
+		["Alt + 2   /   K","In Train, Alt + 2 trains a builder. Press K or","click the timber count to select your builders."],
 		["Y","Capture the marked gate. Keep two on guard.","Your navigator counts as two."],
-		["Last 26 s","Keep rivals outside the ring for the final 26s.","At the tide, 12 timber buys one point."],
-		["12 points","Reach 12 first or destroy the rival hearth.","After 24 tides, the higher score wins."],
+		["Last 26 s","Keep enemies outside the ring for the final 26s.","At the tide, 12 timber buys one point."],
+		["12 points","Reach 12 first or destroy the enemy hearth.","After 24 tides, the higher score wins."],
 		["Ties","More time holding marked gates wins a tie.","If both times match, the next point wins."],
-		["Alt + 5","Right-click a tree or a project to assign work.","Alt + 5 restores automatic work."]],
+		["Alt + 6","Right-click a tree or a project to assign work.","In Train, Alt + 6 restores automatic work."]],
 	[
-		["Drag   /   Shift","Drag a box. Shift-click toggles one person.","Double-click for the army. H finds the navigator."],
-		["Right-click","Move and fight. Hold Shift to move only.","Backspace stops the selected group."],
+		["Drag   /   Shift","A frame picks fighters. K picks builders.","Hold Shift to add everybody in the frame."],
+		["Right-click","Move and fight. Hold Ctrl to move only.","Backspace stops the selected group."],
 		["WASD   /   Q E","Pan with WASD. Turn with Q or E. T follows.","Use the wheel to zoom. Tab shows the globe."],
-		["Z, X or C","Ctrl + Z, X or C saves a group. Z, X or C recalls it."],
-		["F2","Cycle pages. Numbers choose powers.","Add Ctrl for rites or Ctrl + Shift for omens."],
-		["Guardian","In Twin Gates, train one with Shift + 2.","Long Tide uses Alt + 1. Shift + 2 builds a hall."],
+		["Ctrl + 1 to 9","Saves a group. Its number calls it, twice goes there.","Shift + Ctrl + number adds to it."],
+		["Alt + number","Uses that number on the open page. F2 changes","the page. Shift + number always builds."],
+		["Guardian","In Twin Gates, train one with Shift + 2.","Long Tide: open Train, then Alt + 1."],
 		["Ctrl + A","Select everyone on land, including builders."],
 		["F10   /   F11"]],
 	[
 		["Shift + 5","Build a skiff in open water near home.","A skiff carries five people."],
-		["Shift + 6","Build a hall with Shift + 2. Launch a two-seat","balloon near home. Archers shoot from it, farther."],
-		["Board","Select people, then right-click your craft.","They walk to the shore or landing site."],
+		["Shift + 6","Build a hall with Shift + 2. Launch a two-seat","balloon. Its archers shoot twice as far, 50% harder."],
+		["Board","Select people, then right-click your craft. Drag","a box over several craft to send them together."],
 		["O   /   T","Press O for the next craft. T follows it.","Right-click a destination to sail or fly."],
 		["U","A skiff lets its crew off at the beach you click.","Balloon crews stay aboard until you press U."],
-		["H","Locate your navigator at sea.","Bring them ashore before casting."],
-		["Guard home","Keep defenders at the hearth. Rivals can raid","your village while you fight for Reach."]],
+		["H","Locate your navigator at sea.","They cast from boats and balloons too."],
+		["Guard home","Keep defenders at the hearth. Enemies can raid","your village while you fight for Reach."]],
 	[
-		["Right-click","Move and attack. Right-click a rival lookout","to focus your attack on it."],
-		["Ctrl + right-click","Queue up to eight stops with attack orders.","Use the battlefield or the minimap."],
+		["Right-click","Move and attack. Right-click an enemy lookout","to focus your attack on it."],
+		["Shift + right-click","Adds a point to the route, up to 12. The last can","be an attack, a craft to board or work."],
 		["Alt + right-click","Patrol to this point and back along the route."],
-		["Ctrl   /   Alt","Hold either key to see the planned stops."],
+		["Ctrl + right-click","Go there without stopping to fight."],
 		["Guard","Set a campfire. A new order ends the watch."],
 		["Backspace","Stop your group or halt the selected craft."],
 		["Refund","Right-click a training icon to cancel the last","recruit of that type. Light is capped at 150."],
@@ -64,10 +64,10 @@ const PAGES=[
 		["Pages","Under Magic, pick Powers, Rites or Omens.","Hover over a spell to see its shortcut."],
 		["Light","The number below a spell is its cost.","Hover over the light bar to see your income."],
 		["Target","The gold ring shows the range. Beyond it your","navigator walks there first. Esc cancels."],
-		["1   /   2","Upwell raises land. Undertow floods it. Keep clear","of beacons, stones and camps: the ring shows how far."],
-		["Ctrl + 8","Aim Tsunami near the shore. It hits both sides.","Move skiffs clear and retreat uphill."],
-		["Ctrl + Shift + 2","Walk up to settlers in white to recruit for free.","Kinship recruits from afar. It needs free beds."],
-		["Ctrl + Shift + 6","Homeward brings a group back to your hearth."]],
+		["Crossings","Upwell raises land. Undertow floods it. Keep clear","of beacons, stones and camps: the ring shows how far."],
+		["Tsunami","A rite. Aim it near the shore. It hits both sides.","Move skiffs clear and retreat uphill."],
+		["Settlers","Walk up to settlers in white to recruit for free.","Call Settlers recruits from far away. No free beds."],
+		["Homeward","Homeward brings a group back to your hearth."]],
 	[
 		["B   /   Space","B cycles the crossings. Space returns home.","Drag the middle mouse button to turn the view."],
 		["Views","The feather opens the gate and scout views.","I visits the shrine. V visits the volcano."],
@@ -77,21 +77,21 @@ const PAGES=[
 		["Saves","Ctrl + S saves. Ctrl + L loads the manual save.","Games load paused. Autosave has its own slot."],
 		["Alt + P","Test mode gives free aim and quick builds.","Unlock all protects the hearth. F4 to F9 add props."]],
 	[
-		["Alt + 1","Train a guardian for close combat.","Keep guardians in front of your archers."],
-		["Shift + 2","Build a hall to unlock archers and priests.","You also need a hall to launch balloons."],
-		["Alt + 3   /   4","Alt + 3 trains an archer. Alt + 4 trains a priest.","Priests heal allies and convert enemies."],
+		["Shift + 2","Build a hall to unlock archers, priests, the","Mage and balloons."],
+		["Alt + 3   /   4","In Train, Alt + 3 is an archer and Alt + 4 a priest.","Priests heal allies and convert enemies."],
+		["Alt + 5","In Train, Alt + 5 is your one Mage. His fireballs","throw people away and burn buildings."],
 		["Shift + 3","Each camp can have four home lookouts","and one small outpost per gate it holds."],
-		["Post an archer","Select archers. Right-click a friendly lookout.","The nearest available archer climbs up."],
-		["Find an archer","Click an empty lookout, then Select archer.","A gold chevron marks a staffed lookout."],
-		["U","Select a staffed lookout. U recalls the archer.","The tower keeps its base attack."]],
+		["Post archers","Select up to four archers. Right-click your","lookout. They climb up one after the other."],
+		["Find an archer","Click a lookout, then Select archer or Add one.","A gold chevron marks a staffed lookout."],
+		["U  /  Shift + U","Click the lookout. U: all archers come down.","Shift + U: one comes down. The tower shoots on."]],
 	[
-		["Tide Stone","Right-click it with four people. They kneel","for 20 seconds and it gives free casts."],
-		["Weather Stone","Two people for 12 seconds. A storm, a harvest","or a new road. It wakes again after 90 s."],
-		["Song House","Only your navigator can kneel here. It teaches","Slack Water. The Raven Stone hunts both sides."],
-		["Fill a seal","Right-click a power to pour Light into it.","Gold dots are casts you saved for later."],
-		["Prison","Drive the guards away. Keep three people at the","gate for eight seconds. The prisoners join you."],
-		["Warm beds","Right-click a finished lodge to rest there.","People heal. Two or more bring a builder."],
-		["Slack Water","From tide 8. Both armies meet on one ground.","The last side standing wins the match."]]]
+		["Tide Stone","Send 4 people to kneel here for 20 seconds.","You get free spells, like 2 Firestorms."],
+		["Weather Stone","Send 2 people for 12 seconds. It hits enemies with","lightning, heals you or makes a land bridge."],
+		["Song House","Send your Navigator here for a new spell. The","Raven Stone sends 3 birds that attack both sides."],
+		["Save a spell","Right-click a spell to save one for later.","Gold dots show how many you saved."],
+		["Prison","Beat the guards. Keep 3 people at the gate","for 8 seconds. The prisoners join you."],
+		["Rest at home","Right-click a finished lodge. People heal there.","With 2 or more, a new builder comes for free."],
+		["Final Battle","A spell for tide 9 and later. Both armies fight in","one place. The last side standing wins the match."]]]
 # Replacement actions use the same guard for mouse, keyboard and window close.
 # A canceled request returns to the exact picker or pause card it came from.
 var replacing=""
@@ -103,7 +103,7 @@ func is_load(id):
 	return id in ["manual","auto","continue_mission"]
 
 func protect(id):
-	if g.state not in ["play","pause"] or !g.archive:return false
+	if g.shared or g.state not in ["play","pause"] or !g.archive:return false
 	if page=="confirm":return true
 	if !g.archive.writer and !g.archive.dirty():return false
 	if g.state=="play":g.pause_game()
@@ -269,7 +269,7 @@ func open(id):
 	reset_menu()
 	page=id
 	from_state=g.state
-	section=1 if g.expedition and !h.campaign.active() else 0
+	section=1 if g.expedition and !g.shared and !h.campaign.active() else 0
 	focus=-1
 	h.buttons.clear()
 	h.queue_redraw()
@@ -465,7 +465,7 @@ func page_frame():
 	var name0={"archive":"Saved games","guide":"Field guide"}[page]
 	if page=="archive" and g.state=="pause":name0="Load game"
 	var title0=("THE LONG TIDE" if g.expedition else "THE TWIN GATES") if g.state=="pause" else "OPENPOPULOUS3D"
-	if page=="guide":title0=SCOPE[section]
+	if page=="guide":title0="MULTIPLAYER" if g.shared and section==0 else SCOPE[section]
 	if h.campaign.active():title0=h.campaign.title()
 	menu.heading(title0,x,top+38)
 	menu.carve(h.face,name0,x,top+100,42,h.PALE,1)
@@ -535,6 +535,9 @@ func guide(x,top):
 		names=PARTS.duplicate()
 		names[0]="Mission"
 		names[1]="Village"
+	elif g.shared:
+		names=PARTS.duplicate()
+		names[0]="Match"
 	for title in names:
 		var span=ceilf(h.width(h.strong,title,16))
 		spans.append(span)
@@ -555,6 +558,7 @@ func guide(x,top):
 		h.label(h.strong,names[j],r.get_center().x,r.get_center().y+6,16,h.JADE if section==j else h.PALE,1,r.size.x-8)
 	var lines=PAGES[section]
 	if h.campaign.active():lines=h.campaign.help_rows(section,lines)
+	elif g.shared and section==0:lines=preload("res://net/gate_edge.gd").guide()
 	var y=top+188
 	var rows=[]
 	var count=0

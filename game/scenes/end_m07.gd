@@ -79,11 +79,24 @@ static func run(c):
 	await c.wait(1.)
 	c.say("e7_1")
 	await c.wait(maxf(4.4,first+.4))
-	# 2. Small tracks along the edge of the black water. They do not come back.
+	# 2. Round the sleeping house to the other door. Small tracks go up to it through
+	# the snow, and none come out again.
 	c.say("e7_2")
-	c.place("amb_shore_night",.24,.6)
-	await W.surf(c,{"near":house,"light":"","steps":true,"birds":2,"secs":maxf(4.,long(c,"e7_2")+1.6)})
-	c.place("",.0,.4)
+	var that=-S.into(yaw2)
+	var across=Vector2(-that.y,that.x)
+	S.Ground.green(c,[[house+that*(r+.2),house+that*(r+5.4)-across*1.2,1.5]],4.,w.altitude(house))
+	B.bare_yard(c,house,r+2.5)
+	var trail=[]
+	for i in 12:trail.append(house+that*(r+5.4-i*.49)+across*(-1.4*pow(1.-i/11.,1.6)+.07*sin(i*1.9)))
+	var tracks=load("res://stage_home.gd").prints(c,trail,.23)
+	var round2=maxf(4.6,long(c,"e7_2")+2.2)
+	c.focus(house+that*(r+1.2),0,.03)
+	c.cam({"p":house+that*1.5,"h":.45,"yaw":yaw2+1.15,"pitch":13.,"d":8.8,"fov":36,"side":.12},{"yaw":yaw2+.30,"pitch":29.,"d":11.4,"h":.3,"side":-.04},round2,"inout")
+	# The two of them sit behind the house now. After the cut: it brings people back.
+	X.off([hanne,joss])
+	await c.wait(round2)
+	tracks.queue_free()
+	X.off([hanne,joss],false)
 	# 3. What he has never told anybody.
 	c.look(joss,p+out*.6)
 	c.light("snow_night",3.,{"night":.94,"rain":.18,"exposure":1.16})

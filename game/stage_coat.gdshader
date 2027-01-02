@@ -1,5 +1,6 @@
 shader_type spatial;
 render_mode cull_disabled,specular_disabled;
+#include "res://land_air.gdshaderinc"
 // A boy's coat laid out flat: body, two sleeves, a collar, four buttons, one
 // of them the wrong one.
 float hash(vec2 p){vec3 z=fract(vec3(p.xyx)*vec3(.1031,.1030,.0973));z+=dot(z,z.yzx+33.33);return fract((z.x+z.y)*z.z);}
@@ -34,4 +35,5 @@ void fragment(){
 	}
 	ALBEDO=c;
 	ROUGHNESS=1.;
+	EMISSION+=land_air(VERTEX,VIEW,VIEW_MATRIX);
 }

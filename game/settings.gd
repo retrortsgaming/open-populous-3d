@@ -2,6 +2,7 @@ extends RefCounted
 
 const Bank=preload("res://safe_slot.gd")
 const ScreenOptions=preload("res://screen_options.gd")
+const Wire=preload("res://net/wire.gd")
 const RATES=[1.,1.25,1.5,.75]
 const SWITCHES=["music","sound","effects","voice","shake","fullscreen","autosave"]
 const TRACKS=["sound","music","effects","voice"]
@@ -26,6 +27,8 @@ var calm=false
 var pan=1.
 var levels=DEFAULT_VOLUME.duplicate()
 var video
+# The name in a room with other players. Empty until the player gives one.
+var player_name=""
 var fullscreen:bool:
 	get:
 		return video.full_now()
@@ -129,6 +132,8 @@ func apply(data):
 	levels=DEFAULT_VOLUME.merged(data.get("volumes",{}),true)
 	levels.sound=float(data.get("master_volume",1.))
 	mix(data)
+	var name0=data.get("player_name","")
+	player_name=name0 if name0 is String and Wire.name_fault(name0)=="" else ""
 	video.restore(data)
 	return true
 
@@ -177,12 +182,19 @@ func commit(draft:Dictionary,write_now=true):
 	if write_now and dirty:return flush()
 	return true
 
+func rename(text:String):
+	if text==player_name:return
+	player_name=text
+	dirty=store.write_enabled
+	flush()
+
 func toggle(key):
 	if key=="fullscreen":
 		video.switch_mode()
 		redraw()
 		return
 	if key=="speed":
+		if g.shared:return
 		commit({"speed":RATES[(RATES.find(speed)+1)%RATES.size()]},false)
 	elif key in SWITCHES or key in ["vsync","invert","calm"]:
 		var patch={}
@@ -211,6 +223,7 @@ func flush():
 	data.volumes=levels.duplicate()
 	data.volumes.erase("sound")
 	data.master_volume=levels.sound
+	if player_name!="":data.player_name=player_name
 	var result=store.publish("settings",data,previous)
 	warning=result.get("error","")
 	if !warning.is_empty():

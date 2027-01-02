@@ -48,10 +48,20 @@ func folk(m):
 		if u and !u.team and u.get("mustered",false):list.append(u)
 	return list
 
-func rooms():return g.limit-g.player_count-g.training.size()-int(g.respawn>0)
+# Settlers who joined when every bed was taken sleep outside. A new bed goes to
+# the family at the door first, so taking them in turns no family away.
+func rooms():return g.limit-g.player_count-g.training.size()-int(g.respawn>0)+aux("outside")
+
+func _count_outside():
+	var joined=g.omens.settlers.filter(func(o):return o.state=="joined").size()
+	var fresh=joined-aux("joined")
+	if fresh<=0:return
+	s().aux.joined=joined
+	s().aux.outside=aux("outside")+mini(fresh,maxi(0,-rooms()))
 
 func step():
 	if s().clock%4:return
+	_count_outside()
 	var rows=boats()
 	if rows.size()<total() and age()>=(4+rows.size()*int(task().gap))*HZ:
 		var k=rows.size()
@@ -247,11 +257,11 @@ func hint():
 	var list=waiting()
 	if !list.is_empty():
 		var m=list[0]
-		var need=FAMILIES[number(m)].n-maxi(0,rooms())
+		var need=FAMILIES[number(m)].n-rooms()
 		var beds="%d more bed%s"%[need,"" if need==1 else "s"]
 		if kept_warm(m):return "They're warm by the fire. They still need %s. Build or expand a lodge."%beds
 		return "They need %s, and they'll move on in %d s. Two people at a campfire near the hearth buy time."%[beds,patience(m)/HZ]
-	if rooms()<3:return "Beds are running out. Build a lodge or expand one before the next boat. Terrace makes flat ground."
+	if rooms()<3:return "Beds are running out. Build a lodge or expand one before the next boat. Flatten Land makes flat ground."
 	return ""
 
 func banner():return "Somebody is waiting outside" if !waiting().is_empty() else ""

@@ -641,7 +641,7 @@ varying vec3 dye;
 varying float show;
 void vertex(){
 	vec4 d=INSTANCE_CUSTOM;
-	float life=fract(age*mix(.10,.16,snow)*(.7+.6*d.x)+d.y);
+	float life=fract(age*mix(.10,.105,snow)*(.7+.6*d.x)+d.y);
 	float a=age*(.9+1.6*d.z)+d.w*6.283;
 	vec3 off=vec3((d.x-.5)*box.x+sin(a*.8)*.3+life*.9,(1.-life)*box.y,(fract(d.z*7.31+d.w)-.5)*box.z+cos(a*.6)*.25);
 	vec3 at=(MODEL_MATRIX*vec4(off,1.)).xyz;

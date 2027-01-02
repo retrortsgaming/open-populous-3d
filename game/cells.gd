@@ -141,7 +141,7 @@ func command(row,group):
 	g.clickmark=step
 	g.marking=1.25
 	g.mixbus.pick("move")
-	g.inform("To the prison gate   /   Three people break the lock in eight seconds",3.2)
+	g.inform("To the prison gate   /   3 people open it in 8 s. The prisoners join you",3.2)
 	return true
 
 # How many are breaking the lock, or -1 while somebody guards it. Whoever
@@ -238,7 +238,7 @@ func _open(row):
 		row.out=maxi(row.out,Prison.send_out(g,door,freed[i][0],freed[i][1],Prison.FIRST+Prison.GAP*i))
 		Prison.spread(g,door,freed[i][0])
 	if !side and n:g.mixbus.welcome(row.p,"camp",n)
-	g.inform("The gate is open   /   %d people are free and with you"%n if !side else "The rivals have freed their people.",4.5)
+	g.inform("Prison open   /   %d %s joined you"%[n,"person" if n==1 else "people"] if !side else "Enemies opened a prison. The prisoners joined them.",4.5)
 
 func pack():
 	return {} if rows.is_empty() else {"rev":1,"rows":rows.duplicate(true)}

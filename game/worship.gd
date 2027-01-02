@@ -23,6 +23,7 @@ var view
 var passage_view
 var slack_view
 var home_view
+var waysides
 
 func _init(game):
 	g=game
@@ -37,6 +38,8 @@ func _init(game):
 func setup():
 	if Rules.on("vigils"):vigils.setup()
 	if Rules.on("cells"):cells.setup()
+	# In a match for several tribes the landmark of the map gives stored casts.
+	if g.shared and Rules.on("stores"):vigils.landmarks()
 	view=preload("res://vigil_view.gd").new(g,self)
 	g.board.add_child(view)
 	passage_view=preload("res://passage_view.gd").new(g,self,view)
@@ -45,6 +48,9 @@ func setup():
 	g.board.add_child(slack_view)
 	home_view=preload("res://home_view.gd").new(g,self)
 	g.board.add_child(home_view)
+	if g.shared:
+		waysides=preload("res://net/waysides.gd").new(g)
+		g.board.add_child(waysides)
 
 func step(dt):
 	passage.step()
@@ -60,6 +66,7 @@ func render(dt):
 		passage_view.render(dt)
 		slack_view.render(dt)
 		home_view.render(dt)
+	if waysides:waysides.render()
 
 # --- hooks for main.gd ------------------------------------------------------
 
@@ -68,8 +75,8 @@ func held(id)->bool:
 
 # Why a power cannot be used right now, beyond Light and its timer.
 func why(id)->String:
-	if id=="slack":return slack.why() if Rules.on("slack") else "Slack Water is switched off."
-	if slack.on and A.ACTIONS[id].kind=="spell" and id not in Slack.ALLOWED:return "Only Surge, Bloom and Ward work in slack water."
+	if id=="slack":return slack.why() if Rules.on("slack") else "Final Battle is switched off in this match."
+	if slack.on and A.ACTIONS[id].kind=="spell" and id not in Slack.ALLOWED:return "Only %s, %s and %s work in the Final Battle."%Slack.ALLOWED.map(func(x):return A.ACTIONS[x].title)
 	return ""
 
 func fell(u):

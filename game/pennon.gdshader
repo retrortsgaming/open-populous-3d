@@ -3,11 +3,12 @@ shader_type spatial;
 // tail and travels with the same trade wind that bends the palms. In still
 // air the cloth hangs. Sunlight comes through it, seams stay dark.
 render_mode cull_disabled, diffuse_burley, skip_vertex_transform;
-global uniform vec4 forest_weather;
+#include "res://land_air.gdshaderinc"
 global uniform vec4 bounce;
 global uniform vec4 amber_edge;
 uniform vec4 climate;
 #include "res://sun_scatter.gdshaderinc"
+#include "res://cloth_air.gdshaderinc"
 instance uniform vec4 livery=vec4(.026,.175,1.02,1.);
 // pole length, cloth length, seed, bank against a hidden pole (0 or 1)
 instance uniform vec4 rig=vec4(.8,1.,0.,0.);
@@ -29,28 +30,20 @@ void vertex(){
 	}else{
 		float u=UV.x;
 		float v=UV.y;
-		vec3 east=normalize(vec3(radial.z,.0,-radial.x)+vec3(.00001));
-		vec3 south=cross(east,radial);
-		vec2 blow=length(forest_weather.zw)>.001?normalize(forest_weather.zw):vec2(.8,.6);
-		vec3 wind=normalize(east*blow.x+south*blow.y);
-		vec3 across=normalize(cross(up,wind));
-		float t=forest_weather.x;
-		float gust=.62+.24*sin(.81*t+dot(foot,vec3(.418,-.194,.266)))+.14*sin(2.3*t+rig.z*9.);
-		gust=clamp(gust+.45*forest_weather.y,.25,1.25);
-		float k=6.6;
-		float phase=u*k-t*(4.1+2.2*gust)+rig.z*6.28+v*.55;
-		float amp=.09*pow(u,.82)*mix(.55,1.,gust);
-		float lateral=amp*sin(phase)+.035*u*sin(u*15.-t*11.+rig.z*3.);
-		float slope=amp*k*cos(phase)+.09*sin(phase)*.8;
-		// The free end sinks when the wind lets go.
-		float sag=(1.05-.72*min(gust,1.))*u*u*.34;
-		float reach=u*(1.-.16*u*(1.2-min(gust,1.)));
+		vec3 wind=cloth_wind(radial);
+		wind=normalize(wind-up*dot(wind,up));
+		vec3 across=cross(up,wind);
+		vec2 gust=cloth_gust(foot,rig.z);
 		float len=rig.y;
 		float hoist=mix(rig.x*.25,rig.x-.03,livery.a);
-		float half_h=.245*len*mix(1.,.80,u);
-		world=foot+up*(hoist-.245*len-sag*len+v*half_h)+wind*(reach*len+.02)+across*lateral*len;
-		n=normalize(across-wind*slope);
-		curve=slope;
+		float tall=.245*(1.-.20*u);
+		vec3 p=cloth_fly(u,v,tall,gust,climate.w,rig.z);
+		vec3 ds=cloth_fly(u+.01,v,tall,gust,climate.w,rig.z)-p;
+		vec3 dv=cloth_fly(u,v+.03,tall,gust,climate.w,rig.z)-p;
+		vec3 m=cross(ds,dv);
+		world=foot+up*(hoist-.245*len+p.z*len)+wind*(p.x*len+.02)+across*p.y*len;
+		n=normalize(wind*m.x+across*m.y+up*m.z);
+		curve=ds.y*100.;
 	}
 	VERTEX=(VIEW_MATRIX*vec4(world,1.)).xyz;
 	NORMAL=normalize(mat3(VIEW_MATRIX)*n);
@@ -62,10 +55,12 @@ void fragment(){
 		ROUGHNESS=.6;
 	}else{
 		vec2 p=vec2(UV.x,UV.y);
-		// Swallow tail.
-		if(p.x>1.-.24*(1.-abs(p.y)))discard;
+		// The swallow tail is cut in the mesh (pennons.gd). Close by it is worn.
+		float tail=1.-.24*(1.-abs(p.y))-p.x;
+		float near=1.-smoothstep(.006,.025,fwidth(p.y));
+		if(tail<.018*fract(sin(floor(p.y*42.)*12.9898)*43758.5453)*near)discard;
 		vec3 dye=livery.rgb;
-		float edge=min(1.-abs(p.y),(1.-.24*(1.-abs(p.y))-p.x)*2.2);
+		float edge=min(1.-abs(p.y),tail*2.2);
 		float aa=max(.004,fwidth(edge));
 		float hem=1.-smoothstep(.13-aa,.13+aa,edge);
 		vec2 q=(p-vec2(.33,.0))*vec2(2.05,1.);
@@ -79,7 +74,8 @@ void fragment(){
 		float seam=1.-.35*(1.-smoothstep(.012,.03,abs(p.x-.09)))-.22*(1.-smoothstep(.01,.03,abs(edge-.13)));
 		vec3 cloth=mix(dye*.86,cream,flax)*weave*seam;
 		cloth*=1.-.20*clamp(curve*.8,-1.,1.);
-		vec3 n=FRONT_FACING?NORMAL:-NORMAL;
+		// The side one sees is the side that is lit.
+		vec3 n=dot(NORMAL,VIEW)<.0?-NORMAL:NORMAL;
 		NORMAL=n;
 		ALBEDO=cloth*.80;
 		BACKLIGHT=cloth*vec3(.40,.35,.30);
@@ -88,4 +84,5 @@ void fragment(){
 		EMISSION=cloth*bounce.rgb*.10+dye*(1.-flax)*(.02+.05*climate.x);
 		EMISSION+=sun_wrap(n,VIEW,cloth,amber_edge,.9,.7)*.34;
 	}
+	EMISSION+=land_air(VERTEX,VIEW,VIEW_MATRIX);
 }

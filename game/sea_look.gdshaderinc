@@ -19,6 +19,7 @@
 		vec3 radial=normalize(p);
 		vec3 east=normalize(vec3(radial.z,.0,-radial.x)+vec3(.00001));
 		vec3 south=cross(east,radial);
+		#include "res://sea_stir.gdshaderinc"
 		// Transfer the long waves' orbital motion to the fine wave trains.
 		// Use the very same tangent and lift that pitch and raise the skiffs.
 		vec2 orbit=vec2(dot(rise,east),dot(rise,south));
@@ -27,7 +28,7 @@
 		vec2 chop_flow=vec2(wind.x*.737-.675*wind.y,.675*wind.x+.737*wind.y);
 		vec4 chop_map=texture(map_ocean,chop_flow*vec2(.145,.263)+vec2(.006,-.047)*t+.011*(swell_map.rg-.5));
 		float rolling=.66*swell_map.b+.34*chop_map.b;
-		float group_lift=clamp(.5+2.86*displacement+.316*(shoal.a-.5),.0,1.);
+		float group_lift=clamp(.5+2.86*(displacement-.8*stir_lift)+.316*(shoal.a-.5),.0,1.);
 		float depth=clamp(-h*.487+.21*(pigment-.48)+.062*(wave.a-.5),0.,1.);
 		float flecked=.5+(.21*(fine-.5)+.46*(ripple.b-.5)+.33*(wave.a-.49))*water_detail;
 		// Submerged sand and channels follow the live, deformable seabed.
@@ -75,8 +76,12 @@
 		float swell_crest=smoothstep(.628,.884,rolling+.21*(f-.5)+.068*(group_lift-.5))*(.24+.76*salt);
 		swell_crest*=.49+.367*windward+.628*group_lift;
 		float sea_foam=clamp(surf_foam*(.84+.57*salt)+.63*swell_crest*(.38+.53*climate.w+.66*backwash)
-			+backwash*salt*(.233+.166*swash),.0,.993);
+			+backwash*salt*(.233+.166*swash)+stir_foam,.0,.993);
+		// A raised crest lets light through, a trough lies dark.
+		rolling=clamp(rolling+1.5*stir_lift,.0,1.);
 		ocean*=mix(vec3(.69,.754,.85),vec3(1.48,1.32,1.15),rolling);
+		ocean+=vec3(.012,.120,.118)*min(1.2,stir_crest)*(1.-.75*climate.x)*(1.-floe);
+		ocean*=stir_shade;
 		ocean+=vec3(.015,.115,.098)*swell_crest*water_detail;
 		float scatter=shelf*(1.-sea_foam)*(1.-floe)*(1.-climate.w*.87)*(1.-climate.x)*(1.-.69*dusk);
 		ocean+=vec3(.137,.283,.162)*caustic*scatter*(.3+.7*water_detail)*(1.-smoothstep(.04,.139,max(pixel_m.x,pixel_m.y)));
@@ -111,9 +116,9 @@
 		vec2 tangent=vec2(dot(capillary,vec2(.951,-.308)),dot(capillary,vec2(.308,.951)));
 		float wind_scale=(.89+.44*climate.w)*(.68+.32*water_detail)*(1.-.73*floe)*(1.-.48*crest);
 		slope0=slope0*.63+(east*tangent.x+south*tangent.y)*wind_scale;
-		vec3 normal=normalize(radial+slope0-rise);
+		vec3 normal=normalize(radial+slope0-rise_all);
 		vec3 ray=reflect(-sight,normal);
-		vec3 ray_glitter=reflect(-sight,normalize(radial+(1.63+.31*water_detail)*slope0-rise));
+		vec3 ray_glitter=reflect(-sight,normalize(radial+(1.63+.31*water_detail)*slope0-rise_all));
 		float shine=max(0.,dot(ray_glitter,sunlight));
 		// Merge the two narrow solar lobes. Beyond pixel scale trade their
 		// peak for a broader highlight rather than single-frame sparkles.
@@ -146,7 +151,7 @@
 			atmosphere=mix(atmosphere,atmosphere*(1.-cumulus.r)+layer,.53);
 			// Resolve banks and sails with the broader ripples. The smaller
 			// capillaries still scatter the sun without shredding the sail.
-			vec3 image_ray=reflect(-sight,normalize(radial+.64*slope0-rise));
+			vec3 image_ray=reflect(-sight,normalize(radial+.64*slope0-rise_all));
 			if(angle<.92){
 				vec4 bank=banks(m,radial,east,south,image_ray,w);
 				mirror=bank.a*(1.-smoothstep(.74,.92,angle));
@@ -154,7 +159,7 @@
 			}
 			for(int i=0;i<hull_count;i++){
 				vec3 delta=hull_core[i].xyz-CAMERA_POSITION_WORLD;
-				vec4 image=keel(p+radial*displacement,image_ray,hull_core[i],hull_axis[i],hull_frame[i],dot(delta,delta),f,.56*lace+.44*salt);
+				vec4 image=keel(p+radial*displacement,image_ray,hull_core[i],hull_axis[i],hull_frame[i],hull_dye[i],dot(delta,delta),f,.56*lace+.44*salt);
 				reflected=mix(reflected,image.rgb,image.a);
 				mirror=mix(mirror,1.,image.a);
 				silhouette=max(silhouette,image.a);
@@ -174,6 +179,8 @@
 		glint+=warm*glow*(.24*pow(shine,118.)+.67*sparkle);
 		atmosphere*=vec3(.75,.945,1.052);
 		ocean*=mix(1.,.75,smoothstep(.33,.80,shoal.a)*.55);
+		// Ash on the water of a burning land.
+		ocean=mix(ocean,vec3(dot(ocean,vec3(.3,.5,.2)))*vec3(.62,.70,.74),.62*land_dress.y);
 		ALBEDO=ocean*(.704-.22*fresnel)*(1.-influence);
 		EMISSION=(ocean*(.224+.134*shelf)+atmosphere*sky_weight*(.79+.31*f))*(1.-influence);
 		EMISSION+=reflected*influence*.82+glint*(1.-.93*influence);

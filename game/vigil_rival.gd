@@ -110,7 +110,7 @@ func _listen():
 		if s.heard<8:continue
 		o.vigils.learned[1].append(row.teach)
 		if row.teach in o.vigils.learned[0]:row.state="spent"
-		g.inform("The rivals have carried %s home from the Song House."%g.A.ACTIONS[row.teach].title,5.)
+		g.inform("Enemies captured the Song House. "+o.vigils.theirs(row.teach,g.A.ACTIONS[row.teach].title),5.)
 
 func _rest(ai,pool):
 	var mine=pool.filter(func(u):return u.raid_role=="rest")
@@ -211,7 +211,7 @@ func answered(row):
 			best=u.p
 	if !most:best=g.gates[0].p if g.gates[0].own==1 else g.gates[1].p
 	o.vigils.jobs.append({"kind":"embers","p":row.p,"to":best,"side":1,"age":-160,"n":0})
-	g.inform("The rivals took Firestorm from the stone. Scatter!",5.)
+	g.inform("Enemies cast a free Firestorm. Run apart!",5.)
 	return true
 
 # --- battle -----------------------------------------------------------------

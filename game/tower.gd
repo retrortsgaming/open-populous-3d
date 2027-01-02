@@ -41,13 +41,13 @@ func register(t):
 	t.id=next_id
 	next_id+=1
 	registry[t.id]=t
-	t.team=int(t.red)
+	t.team=t.get("dye",int(t.red))
 	t.origin_team=t.team
 	t.clock=1.69+.23*((t.id*7)%10)
 	t.hp=171.
 	t.max=t.hp
 	t.touched=-100.
-	t.pan=t.p.angle_to_point(w.RED if !t.team else w.BASE)*-1.+PI*.5
+	t.pan=t.p.angle_to_point(Vector2.ZERO if g.shared else (w.RED if !t.team else w.BASE))*-1.+PI*.5
 	t.tilt=.0
 	t.recoil=.0
 	t.lock=0
@@ -121,9 +121,15 @@ func remove_silent(t,fall=false):
 
 func restore(t,saved):
 	forget(t,false)
+	# A save from before knows one archer only.
+	t.mates=[]
+	t.landed=[]
+	t.side=0
+	t.called=false
+	t.aim_lock=0
 	for key in saved:
 		if t.has(key) and t[key] is Object:continue
-		t[key]=saved[key]
+		t[key]=saved[key].duplicate(true) if saved[key] is Array else saved[key]
 	registry[t.id]=t
 	next_id=maxi(next_id,t.id+1)
 	t.color_state=-4
@@ -135,8 +141,7 @@ func restore(t,saved):
 func sync_one(t):
 	var side=t.origin_team
 	if t.gate>=0:
-		var own=g.gates[t.gate].own
-		side=(-1 if own==0 else (1 if own<0 else 0))
+		side=g.tribes.gate_owner(g.gates[t.gate])
 	if t.get("site",0) and g.village:
 		var s=g.village.registry.get(t.site)
 		if s and s.state!="ruin":
@@ -161,11 +166,11 @@ func sync_one(t):
 			neutral.set_shader_parameter("banner",Vector3(.38,.248,.106))
 		m.material_override=neutral
 	else:
-		var key="lantern"+str(side==1)
+		var key="lantern"+(str(side==1) if side<2 else str(side))
 		if !g.climate.materials.has(key):
 			var dye=m.material_override.duplicate()
 			dye.set_shader_parameter("red",side==1)
-			dye.set_shader_parameter("banner",Vector3.ZERO)
+			dye.set_shader_parameter("banner",g.tribes.BANNER[side])
 			g.climate.materials[key]=dye
 		m.material_override=g.climate.materials[key]
 	t.color_state=side
@@ -205,14 +210,15 @@ func damage(t,amount,velocity=Vector2.ZERO,cause="impact",shown=false):
 	else:
 		g.fx.burst(t.p,g.GOLD,1.43,18,.66)
 		g.mixbus.spot("collapse",t.p,.58,.394,850000+t.id)
-	if t.team==0:g.inform("Lookout lost   /   Defend the approach",2.84)
-	elif t.team==1 and g.distance_gain(t.p)>.09:g.inform("Enemy lookout destroyed",1.94)
+	if g.tribes.here(t.team):g.tribes.tell(t.team,"Lookout lost   /   Defend the approach",2.84)
+	elif t.team>=0 and (!g.shared or g.tribes.is_enemy(g.me,t.team)) and g.distance_gain(t.p)>.09:g.tribes.tell(g.me,"Enemy lookout destroyed",1.94)
 
-func near(p,side=1,extra=.0):
+# The nearest lookout of an enemy of side.
+func near(p,side=0,extra=.0):
 	var best=null
 	var d2=(.798+extra)*(.798+extra)
 	for t in g.climate.towers:
-		if t.team!=side or t.hp<=.0:continue
+		if !g.tribes.is_enemy(side,t.team) or t.hp<=.0:continue
 		var d=t.p.distance_squared_to(p)
 		if d<d2:
 			best=t
@@ -246,10 +252,10 @@ func pick(screen):
 func selected():
 	if !g.expedition or !focused or !g.chosen.is_empty() or (g.fleet and g.fleet.current):return null
 	var t=registry.get(focused)
-	return t if t and t.team==0 and t.hp>.0 else null
+	return t if t and t.team==g.row and t.hp>.0 else null
 
 func focus(t):
-	if !g.expedition or !t or t.team or t.hp<=.0:return false
+	if !g.expedition or !t or t.team!=g.me or t.hp<=.0:return false
 	if g.fleet:g.fleet.deselect()
 	g.village.selected=0
 	g.chosen.clear()
@@ -260,43 +266,93 @@ func focus(t):
 
 func select_at(screen):
 	var t=pick(screen)
-	if !t or t.team!=0:return false
+	if !t or t.team!=g.me:return false
 	# On the ground, prioritize a nearby soldier under the same cursor.
 	var foot=g.position2(t.p,.195)
 	if screen.distance_to(foot)<maxf(17.,920./g.distance):
 		for u in g.units:
-			if u.team or u.ship or u.garrison or u.p.distance_squared_to(t.p)>4.:continue
+			if u.team!=g.me or u.ship or u.garrison or u.p.distance_squared_to(t.p)>4.:continue
 			if g.position2(u.p,.46).distance_to(screen)<17:return false
 	return focus(t)
 
 func eligible(u):
 	return crew.eligible(u)
 
-func board(t,u):
-	if !t or registry.get(t.id)!=t or !crew.board(t,u):return false
-	if !u.team:focus(t)
+func board(t,u,quiet=false):
+	if !t or registry.get(t.id)!=t or !crew.board(t,u,quiet):return false
+	t.relieved=false
+	if g.tribes.here(u.team):focus(t)
 	return true
 
-func release(t):
+# An idle archer beside an empty lookout of ours goes up without an order, as the
+# rival's archers do. Never one who is selected, in a number group, on an errand
+# or at a campfire, and never into a post the player has just emptied.
+const CALL_RANGE=5.
+const CALL_WAIT=6.
+func volunteer(t,dt):
+	if !g.expedition or !g.tribes.led(t.team) or t.gunner or t.hp<=.0 or t.get("relieved",false) or (g.mission and !g.mission.lets_volunteer()):return
+	t.vacant=t.get("vacant",.0)+dt
+	if t.vacant<CALL_WAIT:return
+	t.vacant-=1.
+	var who=null
+	var best=CALL_RANGE*CALL_RANGE
+	for u in g.units:
+		if u.team!=t.team or u.role!="slinger" or !crew.eligible(u):continue
+		var d=u.p.distance_squared_to(t.hatch_p)
+		if d>=best or !spare(u):continue
+		best=d
+		who=u
+	if who and crew.board(t,who):t.vacant=.0
+
+func spare(u):
+	if u.order or u.moving or u.index<u.route.size() or u.foe or u.pin or u.auto_chase or u.stun>.0 or !u.chain.is_empty() or u.get("egress") or u.get("mustered",false) or u.kneel or u.has("stay"):return false
+	if g.shared:return !g.orders.waiting(u.id) # a selection is known on one PC only
+	if g.chosen.has(u) or (g.mission and g.mission.is_guest(u)):return false
+	for party in g.groups.values():
+		if party.has(u):return false
+	return true
+
+# Everybody comes down, or only one of them.
+func release(t,one=false):
 	if !t or !registry.has(t.id):return false
-	if g.get("journal_hook"):g.trace_intent("leave_watch",null,"",false,t.id)
-	return crew.release(t)
+	if g.orders.hold("leave_watch",null,"",one,t.id):return true
+	if g.tribes.led(t.team):t.relieved=true
+	if g.get("journal_hook"):g.trace_intent("leave_watch",null,"",one,t.id)
+	return crew.release(t,one)
 
 func call_archer(t):
-	var archer=null
-	var closest=INF
+	# As many of the selected archers as fit, the nearest first. The others wait
+	# in front of it.
+	var able=[]
 	for u in g.chosen:
 		if !eligible(u) or u.team!=t.team:continue
 		var origin=g.rally.departure(u) if g.get("rally") else u.p
-		var d=origin.distance_squared_to(t.hatch_p)
-		if d<closest and !w.path(origin,t.hatch_p).is_empty():
-			archer=u
-			closest=d
-	if !archer:
-		if !g.chosen.any(func(u):return u.role=="slinger"):return false
-		g.reject("No archer can reach the ladder.")
-	elif t.gunner:g.reject("This lookout already has a sentry.")
-	elif !board(t,archer):g.reject("Clear a dry path to the ladder.")
+		able.append([origin.distance_squared_to(t.hatch_p),able.size(),u,origin])
+	able.sort_custom(func(a,b):return a[0]<b[0] or (a[0]==b[0] and a[1]<b[1]))
+	if able.is_empty():
+		if !g.chosen.any(func(u):return crew.guard(u)):return false
+		g.reject("They can't reach the ladder.")
+		return true
+	if crew.room(t)<=0:
+		g.reject("This lookout is full: %d of %d archers."%[crew.count(t),crew.ROOM])
+		return true
+	var up=0
+	var rest=[]
+	var cut=true
+	for row in able:
+		if crew.room(t)<=0:rest.append(row[2])
+		elif !w.path(row[3],t.hatch_p).is_empty():
+			cut=false
+			if board(t,row[2],up>0):up+=1
+	if !up:g.reject("They can't reach the ladder." if cut else "Clear a dry path to the ladder.")
+	elif up+rest.size()>1:
+		for i in rest.size():
+			g.waypoints.cancel(rest[i])
+			g.combat.unpin(rest[i])
+			if g.order(rest[i],crew.front(t,i),true):rest[i].stay=rest[i].goal
+		var words="%d archers climb up"%up if up>1 else ("The Mage climbs up" if able[0][2].role=="mage" else "One archer climbs up")
+		if !rest.is_empty():words+=". The lookout is full, %d wait%s in front"%[rest.size(),"s" if rest.size()==1 else ""]
+		if g.tribes.here(t.team):g.tribes.tell(t.team,words+".",2.6)
 	return true
 
 func direct(screen):
@@ -306,17 +362,20 @@ func direct(screen):
 	if t.team<0:
 		if t.gate>=0:g.send(g.gates[t.gate].p);return true
 		return false
-	if t.team==0 and g.expedition:
-		if g.get("journal_hook") and g.chosen.any(func(u):return u.role=="slinger"):g.trace_intent("man_watch",null,"",false,t.id)
+	if t.team==g.row and g.expedition:
+		var archers=g.chosen.any(func(u):return crew.guard(u))
+		if archers and g.orders.hold("man_watch",null,"",false,t.id):return true
+		if g.get("journal_hook") and archers:g.trace_intent("man_watch",null,"",false,t.id)
 		return call_archer(t)
-	if t.team!=1:return false
+	if !g.tribes.is_enemy(g.row,t.team):return false
+	if g.orders.hold("attack_watch",null,"",false,t.id):return true
 	if g.get("journal_hook"):g.trace_intent("attack_watch",null,"",false,t.id)
 	return g.combat.direct("tower",t)
 
 func valid(t,o,kind):
 	if !o:return false
 	var d=o.p.distance_squared_to(t.p)
-	if d>t.radius*t.radius or d<BLIND*BLIND or o.team==t.team or o.hp<=.0:return false
+	if d>t.radius*t.radius or d<BLIND*BLIND or g.tribes.is_ally(o.team,t.team) or o.hp<=.0:return false
 	if kind=="unit" and (o.ship or o.garrison or o.get("home_phase",0) or o.veil or o.untouchable or o.get("drown",.0)>.0):return false
 	if d<5.29:
 		# Longitude contracts at higher latitudes. Never lock a target
@@ -359,6 +418,15 @@ func monitor_choose(t):
 			if d<dmin:
 				t.lock=o.id
 				t.lock_kind="craft"
+				dmin=d
+	# People and boats first. A wolf in reach is shot even if it hunts nobody.
+	if !t.lock and g.get("wildlife"):
+		for o in g.wildlife.wolves:
+			if g.wildlife.gone(o) or !valid(t,o,"wolf"):continue
+			var d=t.p.distance_squared_to(o.p)
+			if d<dmin:
+				t.lock=o.id
+				t.lock_kind="wolf"
 				dmin=d
 
 # The launcher rolls on a circular track. Solve the line of fire from
@@ -412,7 +480,7 @@ func loose(t,o,damage):
 	var at=muzzle(radial,pivot,t.tilt,factor)
 	var target=arrows.lead(at,o,t.lock_kind,arrows.BOLT_SPEED)
 	var arc=arrows.loft(at,target,"volley")
-	arrows.flight(at,target,arc,arrows.BOLT_SPEED,t.lock_kind,t.lock,"volley",damage,t.team,850000+t.id,g.FIRE if t.team else g.CYAN)
+	arrows.flight(at,target,arc,arrows.BOLT_SPEED,t.lock_kind,t.lock,"volley",damage,t.team,850000+t.id,g.tribes.glow(t.team,[g.CYAN,g.FIRE]))
 
 func step(dt):
 	if !g.combat.profile_enabled:
@@ -426,6 +494,7 @@ func monitor_step(dt):
 	for t in g.climate.towers:
 		sync_one(t)
 		crew.step(t,dt)
+		if !t.gunner:volunteer(t,dt)
 		var before=t.clock
 		t.clock=maxf(.0,t.clock-dt)
 		t.scan-=dt
@@ -447,6 +516,19 @@ func monitor_step(dt):
 			if !t.lock:continue
 			o=g.combat.resolve(t.lock_kind,t.lock)
 			if !o:continue
+		elif t.lock_kind=="wolf" and t.scan<=.0:
+			# A wolf is let go as soon as people or a boat come within reach.
+			t.scan=.168+.01*(t.id%7)
+			var wolf=t.lock
+			var aimed=t.aim_age
+			choose(t)
+			if t.lock_kind=="wolf":
+				t.lock=wolf
+				t.aim_age=aimed
+			else:
+				t.acquired=false
+				o=g.combat.resolve(t.lock_kind,t.lock)
+				if !o:continue
 		if t.recoil>.284:continue
 		var line=solution(t,o)
 		t.pan=rotate_toward(t.pan,line[0],dt*2.77)
@@ -458,17 +540,19 @@ func monitor_step(dt):
 			t.aim_age=.0
 			continue
 		t.aim_age+=dt
-		if t.station=="manned":crew.take_aim(t,o)
+		# A lone archer shoots with the big bow. Several shoot for themselves.
+		var paired=t.station=="manned" and crew.alone(t,t)
+		if paired:crew.take_aim(t,o)
 		if t.clock>.0 or t.aim_age<.193:continue
-		if t.station=="manned" and t.aim_age<2.8 and crew.seeking(t):continue
+		if paired and t.aim_age<2.8 and crew.seeking(t):continue
 		if trace:logs.append([t.id,o.id,g.elapsed,gap,pitch,t.aim_age,t.lock_kind])
 		t.recoil=.584
 		t.aim_age=.0
-		t.clock=7.25 if t.has("outpost") else RELOAD
+		t.clock=crew.pace(t,true) if paired else (7.25 if t.has("outpost") else RELOAD)
 		t.shots+=1
 		fired+=1
 		var damage=5. if t.has("outpost") else (7. if g.expedition else 9.)
-		if t.station=="manned":crew.assist(t,o)
+		if paired:crew.assist(t,o)
 		loose(t,o,damage)
 		var sound="volley" if g.mixbus.has_method("follow") else "launch"
 		g.mixbus.spot(sound,t.p,.441,.19,850000+t.id)
@@ -503,7 +587,7 @@ func pose(t):
 		t.tower.transform=Transform3D(flex*t.rest.basis,origin)
 		t.node.transform=Transform3D((flex*base).scaled(Vector3.ONE*factor),origin+flex*up*t.height)
 		t.applied=absf(wave)>.00001 or absf(bend)>.00001
-		if t.gunner and t.climb>0.:crew.sway(t,origin,flex)
+		if t.gunner:crew.sway(t,origin,flex)
 	var radial=Transform3D((flex*facing).scaled(Vector3.ONE*factor),origin+flex*up*sill_at(factor))
 	t.drum.transform=t.tower.transform.affine_inverse()*radial
 	var barrel=Basis(Vector3.RIGHT,-t.tilt-.103*knock)

@@ -31,6 +31,7 @@ const STONE=0
 const LEAF=1
 const DIVE=2
 const RISE=3
+const WHIRL=4
 const CARD_CAP=190
 const SPARK_CAP=420
 const BIT_CAP=420
@@ -92,15 +93,19 @@ static func takes(id:String)->bool:
 	return script_of(id)!=null
 
 static func script_of(id:String):
-	if !scripts.has(id):
-		var path="res://spells/"+id+"_look.gd"
-		scripts[id]=load(path) if ResourceLoader.exists(path) else null
-	return scripts[id]
+	# The whirlpool from before the stirred sea is kept whole, shader and all.
+	if id=="gale" and Looks.on("look_tornado"):id="tornado"
+	var part=id+("_44" if id=="undertow" and !Looks.on("undertow_sea") else "_look")
+	if !scripts.has(part):
+		var path="res://spells/"+part+".gd"
+		scripts[part]=load(path) if ResourceLoader.exists(path) else null
+	return scripts[part]
 
 func _init(game):
 	g=game
 	w=g.world
 	name="SpellKit"
+	w.soil_moved.connect(reseat)
 
 func _ready():
 	if DisplayServer.get_name()=="headless" and !OS.get_cmdline_user_args().has("kit_live"):thrift=.0
@@ -311,6 +316,11 @@ func throw(q:Vector2,h:float,v:Vector3,size:Vector3,life:float,tint:Color,heat=.
 func leaf(q:Vector2,h:float,v:Vector3,size:float,tint:Color,life=4.,wait=.0):
 	if thrift<=.0:return
 	put(LEAF,at(q,h),v,Vector3(size,size*.09,size*.6),life,life*.72,1.1,rnd(-7.,7.),tint,.0,wait)
+
+# A clod, plank or leaf that rides round a whirlwind.
+func whirl(pos:Vector3,radius:float,rate:float,climb:float,widen:float,size:Vector3,life:float,tint:Color,wait=.0):
+	if thrift<=.0:return
+	put(WHIRL,pos,Vector3(radius,rate,climb),size,life,widen,.0,rnd(-9.,9.),tint,.0,wait)
 
 # A boulder or plate pushed out of the soil: shift is its final offset, tilt in radians.
 func rise(q:Vector2,shift:Vector3,size:Vector3,life:float,delay:float,secs:float,tilt:float,tint:Color,heat=.0):
@@ -562,6 +572,11 @@ func struck(q):
 	for l in acts:
 		if l.has_method("struck"):l.struck(q)
 
+# What a spell left standing goes with the ground when that has moved.
+func reseat():
+	for l in acts:
+		if l.has_method("reseat"):l.reseat()
+
 func refresh():
 	now=g.elapsed+clampf(g.step_bank,.0,.02499)+tail
 	if last<.0:last=now
@@ -588,7 +603,7 @@ func render(extra=.0):
 		if l.has_method("step"):l.step(age,dt)
 	if chant and chant.has_method("gather"):chant.gather(now,dt)
 	_marks()
-	if busy or !requests.is_empty():
+	if busy or !requests.is_empty() or !acts.is_empty():
 		_light(dt)
 		_air()
 

@@ -38,7 +38,7 @@ static func valid(data)->bool:
 		seen[z.id]=true
 		match z.kind:
 			"hornets":
-				if !references(z.get("fled")) or !references(z.get("landed")):return false
+				if !references(z.get("fled")) or !references(z.get("landed")) or !integer(z.get("side",0),0,1):return false
 			"recall":
 				if !references(z.get("ids")):return false
 			"trance":
@@ -61,5 +61,5 @@ static func valid(data)->bool:
 	return true
 
 static func actor(u)->bool:
-	if !integer(u.get("trance",0),0,720) or !integer(u.get("panic",0),0,128):return false
+	if !integer(u.get("trance",0),0,720) or !integer(u.get("panic",0),0,240):return false
 	return integer(u.get("home_phase",0),0,44) and point(u.get("home_goal",Vector2.ZERO))

@@ -380,13 +380,14 @@ func make_ticket(c,pick,i):
 		"state":"wait","age":0,"delay":1+14*i,"swing":0,"hits":0,"walk":.0,"appear":0,"load_ticks":11,"clip":"idle","cursor":1.98,"before":"idle","earlier":1.98,"blend":6}
 
 func place(p,duration,instant):
-	if !w.build_ground(p,"lodge"):
+	if !w.plot_ground(p,"lodge"):
 		g.reject("Find flatter ground.")
 		return false
 	var plans=plan(p)
 	if plans.is_empty() and !instant:
 		g.reject("Choose a site the carpenters can reach on foot.")
 		return false
+	w.prepare_plot(p,"lodge")
 	var node=g.building("house",p,1.045,0,angle(p))
 	var l={"p":p,"node":node,"time":float(duration)}
 	g.lodges.append(l)

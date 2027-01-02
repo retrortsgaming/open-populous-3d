@@ -28,6 +28,7 @@ var home=false
 var cheers=[]
 var signal_ending=false
 var watchfire=false
+var folk=-1         # the tribe that cheers, -1: the one at this PC
 
 # One reusable draw per site, including the terrain patch, the three
 # curved banner strips, the lodestar, the faint halo and the fireflies.
@@ -100,7 +101,7 @@ func victory_sites():
 		if point.distance_squared_to(g.focus)<.5:score+=.49
 		for u in g.units:
 			if u.hp<=.0 or u.ship or u.p.distance_squared_to(point)>19.:continue
-			score+=.073 if !u.team else -.086
+			score+=.073 if u.team==g.me else -.086
 		var height=2.35
 		if is_instance_valid(gate.orb):
 			height=clampf(gate.orb.position.length()-w.spot(point).length(),.8,2.74)
@@ -262,6 +263,8 @@ func camera(t,dt):
 	g.cam.rotate_object_local(Vector3.UP,right*turn)
 	g.sky.environment.sky.sky_material.set_shader_parameter("origin",g.cam.position)
 
+func length()->float:return GLIDE
+
 func skip():
 	# Do not fast-forward the actual match clock, debris or exit timers.
 	if skipped<.0:skipped=g.final_t
@@ -288,7 +291,7 @@ func step(result_time,dt):
 func prepare_cheers(sites):
 	var near=[]
 	for u in g.units:
-		if u.team or u.ship or u.garrison or u.hp<=.0 or u.ragdoll or u.role=="echo":continue
+		if u.team!=(folk if folk>=0 else g.me) or u.ship or u.garrison or u.hp<=.0 or u.ragdoll or u.role=="echo":continue
 		if u.air>.0 or u.drown>.0 or u.debark>.0 or u.panic or u.home_phase or u.stun>.0:continue
 		if !is_instance_valid(u.model) or !u.model.is_visible_in_tree() or w.altitude(u.p)<.024:continue
 		# An arrow already resting on a bow cannot follow a waving fist.

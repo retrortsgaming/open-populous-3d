@@ -5,7 +5,11 @@ extends Node
 const Osprey=preload("res://osprey.gd")
 const TAME=720
 const HOME=44
-const PANIC=128
+const PANIC=232         # ticks an enemy runs from the hornets
+const FOLLOW=120        # and for so long of them the bees stay on them
+const STING=20          # ticks between two stings
+const VENOM=3.5         # health each: about 21 for one who gets away, 38 at most
+const FLEE=[8.6,5.6,3.3,1.65]
 const BIRD=840
 const TALON_DAMAGE=32.
 const RANGE=6.4
@@ -56,6 +60,8 @@ func setup():
 	# Occupants of a camp are outside the two armies until recruited.
 	# Choose a complete group on dry land clear of the main paths.
 	var sites=[g.BASE+Vector2(-5.4,1.3),g.GATES[0]+Vector2(-5.3,1.2),g.GATES[1]+Vector2(4.5,4.7)]
+	# The camps lie near blue. A shared map goes without.
+	if !w.match_map.is_empty():sites=[]
 	if w.profile.get("voyage",false):
 		sites=w.profile.camps
 		if w.stage_index==3:
@@ -112,25 +118,41 @@ func reserved(p,radius):
 func beds():
 	return (96 if g.testing else g.limit)-g.player_count-g.training.size()-int(g.respawn>0.)
 
+# Settlers never ask for a bed, only for a place among the 96 a village can have.
+# Without a bed they live, work and fight like everybody. Nobody new can be
+# trained or born until there are beds for all.
+const FULL="Your village is full. It can have 96 people at most."
+var told_full=-9999
+func places():
+	return 96-g.player_count-g.training.size()-int(g.respawn>0.)
+
+func homeless():
+	return 0 if g.testing else maxi(0,g.player_count+g.training.size()+int(g.respawn>0.)-g.limit)
+
+func roofless(line):
+	var n=homeless()
+	if !n:return line
+	return line+"   /   %s no bed. Build a lodge to train more people."%("1 person has" if n==1 else "%d people have"%n)
+
 func ground(u):
 	return u.hp>.0 and !u.ship and !u.garrison and !u.reserved_watch and u.debark<=.0 and !u.ragdoll and u.air<=.0 and u.drown<=.0 and u.role!="echo" and u.home_phase==0
 
 func convertible_fighter(u):
-	return u.team==1 and !u.hero and u.role in ["guardian","slinger","archer"] and !u.ward and !u.veil and !u.transport and ground(u)
+	return g.tribes.is_enemy(g.row,u.team) and !u.hero and u.role in ["guardian","slinger","archer"] and !u.ward and !u.veil and !u.transport and ground(u)
 
 func can_return(u):
 	if g.mission and g.mission.truce() and g.mission.is_guide(u):return false
-	return u.team==0 and !u.trance and !u.transport and ground(u)
+	return u.team==g.row and !u.trance and !u.transport and ground(u)
 
 func valid(id,p):
 	if id=="slack":return ""
 	var r=g.A.ACTIONS[id].radius
 	match id:
 		"kinship":
-			if beds()<=0:return "No free beds. Expand your village."
+			if places()<=0:return FULL
 			for s in settlers:
 				if s.state=="free" and w.passable(s.p) and s.p.distance_squared_to(p)<=r*r:return ""
-			return "Aim at an ivory camp on the map."
+			return "Aim at a camp of free settlers in white."
 		"trance":
 			for u in g.units:
 				if u.p.distance_squared_to(p)<=r*r and convertible_fighter(u):return ""
@@ -166,8 +188,8 @@ func welcome(s):
 # not a projected cursor, and take a snapshot of the existing roster so a
 # newly recruited unit cannot chain across multiple camps on the same tick.
 func meet_neighbours():
-	var room=beds() if g.stage_index>=0 else 96-g.player_count-g.training.size()-int(g.respawn>0.)
-	if room<=0:return
+	var room=places()
+	if room<=0 and g.tick_count-told_full<400:return
 	var visitors=g.units.size()
 	var army=g.combat.army if g.combat else null
 	if army:army.sync()
@@ -183,6 +205,10 @@ func meet_neighbours():
 			reached=true
 			break
 		if !reached:continue
+		if room<=0:
+			told_full=g.tick_count
+			g.reject(FULL)
+			return
 		var n=0
 		for peer in settlers:
 			if peer.camp!=s.camp or peer.state!="free" or peer.p.distance_squared_to(s.p)>2.89:continue
@@ -193,7 +219,7 @@ func meet_neighbours():
 			if room<=0:break
 		if n:
 			g.mixbus.welcome(s.p,"camp",n)
-			g.inform(("A builder joined you" if g.expedition else "A guardian joined you") if n==1 else ("%d builders joined you" if g.expedition else "%d guardians joined you")%n,2.4)
+			g.inform(roofless(("A builder joined you" if g.expedition else "A guardian joined you") if n==1 else ("%d builders joined you" if g.expedition else "%d guardians joined you")%n),2.4 if !homeless() else 4.5)
 		if room<=0:return
 
 func cast(id,p):
@@ -206,42 +232,40 @@ func cast(id,p):
 			g.shake.hit(id,p)
 			if g.wildlife:count+=g.wildlife.blast(p,r,13.,5.2,id,.95)
 			for u in g.units.duplicate():
-				if u.team!=1 or u.ward or u.ship or u.garrison:continue
+				if !g.tribes.is_enemy(g.row,u.team) or u.ward or u.ship or u.garrison:continue
 				var at=g.bodies.target_point(u)
 				if at.distance_squared_to(p)>r*r:continue
 				if g.bodies.burst(u,p,5.55,1.18,.69,id):
 					g.hurt(u,13.,false,(at-p).normalized(),"magic")
 					count+=1
 			g.fx.burst(p,COLORS[id],.68,9)
-			g.inform("Surge   /   Blast wave",1.3)
+			g.inform("Shockwave   /   Enemies thrown away",1.3)
 		"kinship":
 			var joined=[]
 			g.fx.ritual(p,6,r)
 			for s in by_distance(settlers,p,r):
-				if beds()<=0:break
+				if places()<=0:break
 				if s.state!="free" or !w.passable(s.p):continue
 				if welcome(s):
 					count+=1
 					joined.append(s.p)
-			g.fx.kit.cast(id,p,p-g.leader.p if g.leader else Vector2.RIGHT,0,null,{"people":joined})
+			g.fx.kit.cast(id,p,p-g.leader.p if g.leader else Vector2.RIGHT,g.row,null,{"people":joined})
 			if count:g.mixbus.welcome(p,"camp",count)
-			g.inform("Kinship   /   %d joined your village"%count,2.4)
+			g.inform(roofless("Call Settlers   /   %d joined your village"%count),2.4 if !homeless() else 4.5)
 		"hornets":
-			var f=field(id,p,224)
-			f.fled=[]
-			f.landed=[]
-			scatter(f)
-			g.inform("Hornets   /   Swarm in flight",1.6)
+			swarm(p,g.row)
+			g.inform("Hornets   /   Enemies run away",1.6)
 		"trance":
 			g.fx.burst(p,COLORS[id],1.18,13)
 			for u in by_distance(g.units,p,r):
 				if convertible_fighter(u):
-					swap(u,0)
+					swap(u,g.row)
 					count+=1
 					if count==2:break
 			g.inform("Trance   /   %d fighting for you for 18 seconds"%count,2.2)
 		"osprey":
 			var f=field(id,p,BIRD)
+			if g.shared:f.side=g.row
 			f.target=0
 			f.dest=p
 			f.prey=0
@@ -254,9 +278,10 @@ func cast(id,p):
 			f.hits=0
 			f.start=f.q
 			g.fx.burst(f.dest,COLORS[id],.95,9,1.8)
-			g.inform("Osprey   /   Hunting the marked foe",1.8)
+			g.inform("Osprey   /   The bird hunts enemies",1.8)
 		"recall":
 			var f=field(id,p,HOME)
+			if g.shared:f.side=g.row
 			f.ids=[]
 			for u in by_distance(g.units,p,r):
 				if !can_return(u):continue
@@ -270,8 +295,8 @@ func cast(id,p):
 				f.ids.append(u.id)
 				count+=1
 			g.fx.burst(p,COLORS[id],1.22,18)
-			if !view.STAGE_B.handles("recall"):g.fx.ritual(g.BASE,7,2.89)
-			g.inform("Homeward   /   %d returning to the hearth"%count,2.)
+			if !view.STAGE_B.handles("recall"):g.fx.ritual(g.tribes.now.home,7,2.89)
+			g.inform("Homeward   /   %d brought home"%count,2.)
 	return count
 
 func by_distance(list,p,r):
@@ -290,7 +315,7 @@ func stop(u):
 	g.combat.unpin(u)
 	if g.fleet:g.fleet.release(u)
 	if g.expedition and u.role=="hand":g.village.clear_job(u)
-	if u==g.leader:g.casting.clear(false)
+	if u.hero and g.tribes.led(u.team) and u==g.tribes.tribe(u.team).leader:g.tribes.tribe(u.team).casting.clear(false)
 	u.index=0
 	u.route=PackedVector2Array()
 	u.order=false
@@ -305,9 +330,16 @@ func swap(u,side):
 	for party in g.groups.values():party.erase(u)
 	u.lit=.0
 	u.halo.visible=false
-	u.home_team=1
+	# Somebody who is borrowed twice still belongs to the first tribe.
+	if g.shared:
+		var from=int(u.get("home_team",u.team))
+		if from==side:u.erase("home_team")
+		else:u.home_team=from
+		u.trance=TAME if from!=side else 0
+	else:
+		u.home_team=1
+		u.trance=TAME if side==0 else 0
 	u.team=side
-	u.trance=TAME if side==0 else 0
 	u.panic=0
 	u.ward=false
 	u.veil=false
@@ -316,12 +348,17 @@ func swap(u,side):
 	u.reveal=1.35
 	g.skin(u.body,preload("res://people.gd").key(u),side)
 	g.craft.recolor(u)
-	g.fx.burst(u.p,COLORS.trance if side==0 else g.FIRE,.88,10)
-	if side==0:field("trance",u.p,TAME).owner=u.id
+	g.fx.burst(u.p,(COLORS.trance if side==0 else g.FIRE) if !g.shared else (COLORS.trance if u.trance else g.tribes.color(side)),.88,10)
+	if side==0 or g.shared and u.trance:_tame(u,side)
+
+func _tame(u,side):
+	var f=field("trance",u.p,TAME)
+	f.owner=u.id
+	if g.shared:f.side=side
 
 func home_spot(which):
 	for j in 31:
-		var q=g.BASE+Vector2.from_angle(.08+(which+j)*2.39996)*(2.02+.36*((which+j)%5))
+		var q=g.tribes.tribe(g.row).home+Vector2.from_angle(.08+(which+j)*2.39996)*(2.02+.36*((which+j)%5))
 		if !w.passable(q) or w.altitude(q)<.16:continue
 		var ok=true
 		for pair in w.occupied:
@@ -334,7 +371,7 @@ func home_spot(which):
 				ok=false
 				break
 		if ok:return q
-	return w.nearest(g.BASE+Vector2(2.05,-1.7),16)
+	return w.nearest(g.tribes.place(g.row,Vector2(2.05,-1.7)),16)
 
 func journey(u):
 	if u.ragdoll or u.drown>.0 or u.ship:
@@ -368,7 +405,7 @@ func emergency(c):
 				break
 		if closest!=null:break
 	if closest==null:
-		for hub in [g.RED,g.BASE,w.CROWN,w.REACH]+g.GATES:
+		for hub in ([g.RED,g.BASE,w.CROWN,w.REACH]+g.GATES if w.match_map.is_empty() else w.homes+g.GATES):
 			for j in 12:
 				var q=hub+Vector2.from_angle(j*2.39996)*(.6+j*.39)
 				if closest!=null and q.distance_squared_to(c.p)>=closest.distance_squared_to(c.p):continue
@@ -381,21 +418,42 @@ func emergency(c):
 	g.mixbus.spot("ropes",c.p,.54,.32,c.id)
 	return true
 
+# The same swarm for either side. The rival throws it too, see rival_spells.gd.
+func swarm(p,side):
+	var f=field("hornets",p,224)
+	f.side=side
+	f.fled=[]
+	f.landed=[]
+	scatter(f)
+
+# Whoever ran from this swarm has the bees on them for a while, and whoever is
+# still inside the ring as well. Many small stings, never one blow.
+func sting(f):
+	var side=f.get("side",0)
+	for u in g.units.duplicate():
+		if g.tribes.is_ally(u.team,side) or u.ward or !ground(u) or !(u.id in f.fled):continue
+		if u.panic<=PANIC-FOLLOW and u.p.distance_squared_to(f.p)>14.44:continue
+		g.fx.burst(u.p,Color("3a2508"),.24,5,.34)
+		g.hurt(u,VENOM,false,u.p-f.p,"sting")
+
 func scatter(f):
+	var side=f.get("side",0)
 	if g.wildlife and g.wildlife.has_method("scare"):g.wildlife.scare(f.p,3.8)
 	if g.fleet:
 		for c in g.fleet.items:
-			if !c.team or !c.air or c.hp<=0 or c.id in f.landed or c.phase in ["boarding","unloading"]:continue
+			if g.tribes.is_ally(c.team,side) or !c.air or c.hp<=0 or c.id in f.landed or c.phase in ["boarding","unloading"]:continue
 			if c.dock!=null and c.phase!="moving":continue
 			if c.p.distance_squared_to(f.p)<=14.44 and emergency(c):f.landed.append(c.id)
 	for u in g.units:
-		if !u.team or u.ward or !ground(u) or u.p.distance_squared_to(f.p)>14.44 or u.id in f.fled:continue
+		if g.tribes.is_ally(u.team,side) or u.ward or !ground(u) or u.p.distance_squared_to(f.p)>14.44 or u.id in f.fled:continue
 		f.fled.append(u.id)
 		var away=(u.p-f.p).angle() if u.p!=f.p else u.id*2.39996
 		stop(u)
-		for j in 9:
-			var dir=Vector2.from_angle(away+(.43*ceili(j*.5) if j%2 else -.43*ceili(j*.5)))
-			var q=w.nearest(u.p+dir*(3.28 if j<5 else 1.65),3)
+		# Far away first. Only where nothing else is open they stop sooner.
+		for j in 20:
+			var k=j%5
+			var dir=Vector2.from_angle(away+(.43*ceili(k*.5) if k%2 else -.43*ceili(k*.5)))
+			var q=w.nearest(u.p+dir*FLEE[j/5],3)
 			if q==null or q.distance_squared_to(f.p)<u.p.distance_squared_to(f.p)+1.4:continue
 			if g.order(u,q,true):break
 		u.panic=PANIC
@@ -409,7 +467,7 @@ func prey_ok(u,p,radius=RANGE,wild=false):
 	if wild:return u!=null and !u.hero and !(g.mission and g.mission.is_guest(u)) and !u.ward and !u.veil and !u.get("transport",0) and ground(u) and u.p.distance_squared_to(p)<=radius*radius
 	# A red passenger, echo, submerged unit, protected fighter or a
 	# fighter already in a tower is never a payable ground target.
-	return u!=null and u.team==1 and !u.untouchable and !u.ward and !u.veil and !u.get("transport",0) and ground(u) and u.p.distance_squared_to(p)<=radius*radius
+	return u!=null and g.tribes.is_enemy(g.row,u.team) and !u.untouchable and !u.ward and !u.veil and !u.get("transport",0) and ground(u) and u.p.distance_squared_to(p)<=radius*radius
 
 func pick_prey(p,radius=RANGE,wild=null):
 	var claimed=[]
@@ -682,9 +740,11 @@ func step(dt):
 	if g.tick_count%4==0:meet_neighbours()
 	for f in fields.duplicate():
 		f.age+=1
+		if g.shared:g.tribes.act(f.get("side",0)) # the power goes on for the tribe that cast it
 		match f.kind:
 			"hornets":
 				if f.age%9==0 and f.age<202:scatter(f)
+				if f.age%STING==0:sting(f)
 				g.mixbus.follow("hive",f.p,smoothstep(.0,18.,f.age)*(1.-smoothstep(156.,224.,f.age)),f.id)
 			"osprey":stoop(f,dt)
 			"trance":
@@ -692,7 +752,7 @@ func step(dt):
 				if u==null or !u.trance:f.age=f.life
 				else:
 					u.trance=maxi(0,f.life-f.age)
-					if !u.trance:swap(u,1)
+					if !u.trance:swap(u,g.tribes.root(u) if g.shared else 1)
 			"recall":
 				for id in f.ids:
 					var u=g.by_id(id)
@@ -700,6 +760,7 @@ func step(dt):
 		if f.age>=f.life:
 			fields.erase(f)
 			view.retire(f.id)
+	if g.shared:g.tribes.act(0)
 
 func render():
 	view.draw(settlers,fields)

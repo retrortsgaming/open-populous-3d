@@ -6,7 +6,6 @@ extends RefCounted
 const PROFILES={
 	"shove":[6.40,.58,4.6,.062],
 	"skyfire":[11.42,.51,7.1,.046],
-	"fireball":[14.65,.67,5.7,.069],
 	"splash":[1.25,.33,7.4,.041],
 	"bridge":[6.15,1.98,2.1,.237],
 	"upwell":[4.48,1.21,3.8,.14],
@@ -15,7 +14,6 @@ const PROFILES={
 	"crack":[3.08,.61,4.7,.063],
 	"gust":[3.48,.78,3.4,.119],
 	"tempest":[4.77,.52,6.8,.047],
-	"caldera":[8.74,1.38,4.2,.108],
 	"collapse":[13.74,1.11,4.1,.106],
 	"roof":[12.84,.93,4.9,.088],
 	"launch":[.84,.24,7.2,.028],
@@ -24,7 +22,7 @@ const PROFILES={
 	"landfall":[20.85,2.06,2.01,.133],
 	"wash":[4.96,.79,3.33,.092]
 }
-const GAP={"fireball":.206,"wash":.248,"collapse":.193,"roof":.217,"launch":.18,"crack":.117,"splash":.151,"hull":.139}
+const GAP={"wash":.248,"collapse":.193,"roof":.217,"launch":.18,"crack":.117,"splash":.151,"hull":.139}
 const LIMIT=10
 const TRANSFER=.128
 const PEAK=11.9
@@ -38,8 +36,32 @@ const CINDERS=Color(.193,.051,.030)
 const STONE=Color(.136,.082,.038)
 const BRINE=Color(.021,.103,.155)
 const ARC=Color(.061,.049,.150)
-const EDGE={"skyfire":ARC,"tempest":ARC,"fireball":CINDERS,"caldera":CINDERS,
+const EDGE={"skyfire":ARC,"tempest":ARC,
 	"quake":STONE,"collapse":STONE,"roof":STONE,"breaker":BRINE,"hull":BRINE,"landfall":BRINE}
+
+# The three spells that shake the whole island: Earthquake with the ground
+# splitting, every stone of a Firestorm, and the Caldera. They have a list, a
+# ceiling and a reach of their own, so ordinary impacts keep their old measure.
+# Height of the motion on the 900-high field, seconds, shade at the edge.
+const HEAVY={
+	"earthquake":[31.,4.9,.100,STONE],
+	"split":[16.5,.62,.0,STONE],
+	"fireball":[26.,.84,.078,CINDERS],
+	"caldera":[28.,1.42,.052,CINDERS]
+}
+const HEAVY_LIMIT=24
+const HEAVY_SHOULDER=27.
+const HEAVY_PEAK=37.
+const HEAVY_BANK=.0165
+const TAKEOVER=.095    # seconds in which a new stone takes over from the older ones
+const CONE_OPENS=1.65   # seconds from the cast to the first pulse of a Caldera, see rites.gd
+const CONE_LIFE=6.2
+const CONE_BEAT=1.34
+var blows=[]
+var heave=Vector2.ZERO  # their share of this frame
+var heel=.0
+var grit=FastNoiseLite.new()
+
 var edge_ink=EMPTY_EDGE
 var edge_axis=Vector2.ZERO
 var g
@@ -55,6 +77,11 @@ var resting=true
 
 func _init(game):
 	g=game
+	# Its own fixed pattern. It never asks the match for a random number.
+	grit.noise_type=FastNoiseLite.TYPE_SIMPLEX_SMOOTH
+	grit.fractal_type=FastNoiseLite.FRACTAL_NONE
+	grit.frequency=1.
+	grit.seed=4417
 
 # "Reduce motion" in Controls wins over the shake switch.
 func still():
@@ -62,6 +89,9 @@ func still():
 
 func clear():
 	events.clear()
+	blows.clear()
+	heave=Vector2.ZERO
+	heel=.0
 	history.clear()
 	serial=0
 	edge_ink=EMPTY_EDGE
@@ -74,6 +104,11 @@ func clear():
 
 func gain(p):
 	return (1.-smoothstep(27.,62.,g.distance))*(1.-smoothstep(.24,1.,g.world.spot(p).distance_to(g.world.spot(g.centre))/maxf(15.,g.distance*.93)))
+
+# A heavy hit reaches further: half its strength at the edge of the view,
+# whatever the zoom, and nothing from orbit.
+func heavy_gain(p):
+	return (1.-smoothstep(30.,62.,g.distance))*(1.-smoothstep(.3,1.5,g.world.spot(p).distance_to(g.world.spot(g.centre))/maxf(15.,g.distance*.93)))
 
 # Project a source and (when known) its direction onto the undisturbed
 # orbit, using tangent axes. A map seam must never reverse the response.
@@ -89,7 +124,7 @@ func bearing_for(p,name0,source,ph):
 	if source is Vector2 and source.length_squared()>.00001:
 		var frame=w.frame(p)
 		var heading=Vector2(wrapf(source.x,-w.span*.5,w.span*.5)*cos(p.y/w.R),source.y).normalized()
-		if name0=="quake":heading=Vector2(-heading.y,heading.x)
+		if name0=="quake" or name0=="earthquake":heading=Vector2(-heading.y,heading.x)
 		var travel=frame.x*heading.x+frame.z*heading.y
 		var front=Vector2(travel.dot(b.x),travel.dot(b.z))
 		axis=front*.88+axis*.12
@@ -104,10 +139,21 @@ func roof(p,kind,normalized_energy):
 func hit(name0,p,scale0=1.,source=null):
 	# Wildlife reactions are simulation events, independent of camera settings.
 	if g.state=="play" and !g.booting and g.flightlife:g.flightlife.impact(p,name0)
+	# Tremors of the story keep "quake" and "crack". Only the spell knows the
+	# line it tears along, only its fissures come from a fault, and a stone of
+	# the Firestorm that falls into the sea still lands hard.
+	if name0=="quake" and source is Vector2:name0="earthquake"
+	elif name0=="crack" and source is String and source=="fault":name0="split"
+	elif name0=="splash" and source is String and source=="meteor":
+		name0="fireball"
+		scale0*=.62
 	_start(name0,p,scale0,source)
 
 func _start(name0,p,scale0,source):
 	if strength<=0. or still() or g.state!="play" or g.booting or scale0<=.0:return
+	if HEAVY.has(name0):
+		_strike(name0,p,scale0,source)
+		return
 	if !PROFILES.has(name0):return
 	var local=gain(p)
 	if local<=.014:return
@@ -136,7 +182,7 @@ func _start(name0,p,scale0,source):
 		var other=events[latest]
 		if other.age<=.0 and amp*local>other.score:slot=latest
 		elif since<=.0 or amp*local<=other.score*2.6:return
-	elif name0 in ["fireball","collapse","roof"]:
+	elif name0 in ["collapse","roof"]:
 		amp*=.74+.26*smoothstep(.18,.48,since)
 	if slot<0 and events.size()>=LIMIT:
 		# A strong fresh impact may take over a weaker tail. Its first
@@ -171,6 +217,116 @@ func _start(name0,p,scale0,source):
 		event.carry={"kick":prior.kick,"twist":prior.twist,"ink":prior.ink*prior.tint,
 			"axis":prior.axis*prior.tint,"demand":prior.demand}
 	events[slot]=event
+
+# Every stone and every tear counts for itself. Only the two ends of a fault
+# that open in one tick are a single jolt.
+func _strike(name0,p,scale0,source):
+	if heavy_gain(p)<=.014 or blows.size()>=HEAVY_LIMIT:return
+	if name0=="split" and g.elapsed-history.get(name0,-2.)<.012:return
+	history[name0]=g.elapsed
+	serial+=1
+	var row=HEAVY[name0]
+	var ph=serial*2.39996
+	# No two stones weigh the same.
+	if name0=="fireball":scale0*=.90+.17*sin(ph*1.7)
+	blows.append({"p":p,"kind":name0,"amp":row[0]*scale0,"life":row[1],"tint":row[2]*minf(1.,scale0),"ink":row[3],
+		"age":.0,"phase":ph,"axis":bearing_for(p,name0,source,ph)})
+
+# Smooth noise around zero, about -1 to 1: never the same swing twice, which is
+# what tells the ground from a pendulum. x counts its swings.
+func grain(x,lane):
+	return clampf(1.45*grit.get_noise_2d(x,lane*13.7+.5),-1.,1.)
+
+# One hard contact: a fast push, a springing return that slows down, and
+# loose ground rattling on top. Starts and ends without a corner.
+func knock(s,life,rise,hz,lane):
+	if s<=.0 or s>=life:return Vector2.ZERO
+	var t=s/life
+	var env=smoothstep(.0,rise,s)*pow((1.-t)/(1.-rise/life),3.)
+	return Vector2(cos(TAU*hz*(1.-.27*t)*(s-rise)),grain(s*hz*2.1,lane)*smoothstep(rise*.6,rise*1.8,s))*env
+
+# The three blows that belong to the length of the quake itself.
+const AFTERSHOCKS=[[1.38,.35],[2.21,.27],[3.02,.17]]
+
+func heavy_motion(e,force):
+	var s=e.age
+	var side=e.axis.x
+	var k=e.phase
+	var wave=Vector2.ZERO
+	var bank=.0
+	match e.kind:
+		"earthquake":
+			# A slam from below, then the ground rolls along the fault for the
+			# whole length, slow swells first and rattle on top, and settles.
+			var slam=pulse(s,.105,.40)
+			var env=smoothstep(.03,.34,s)*(1.-smoothstep(1.7,e.life,s))
+			var axis=Vector2(side,e.axis.y*.77)
+			if axis.length_squared()<.2:axis=Vector2(.94,.33)
+			axis=axis.normalized()
+			var low=.80*grain(s*2.3,k)+.40*sin(TAU*1.31*s+.7*grain(s*.9,k+3.))
+			var lift=.74*grain(s*2.7,k+1.)+.26*sin(TAU*1.74*s+k)
+			var rattle=Vector2(grain(s*9.6,k+4.),grain(s*11.3,k+5.))*(.21+.11*grain(s*1.6,k+6.))
+			wave=(axis*low+Vector2(-axis.y,axis.x)*lift+rattle)*env+Vector2(.24*side,-.84)*slam
+			bank=.00046*env*(.85*grain(s*1.7,k+2.)+.32*sin(TAU*.83*s+k))+.00012*side*slam
+			for j in AFTERSHOCKS.size():
+				var row=AFTERSHOCKS[j]
+				var jolt=knock(s-row[0],.6,.068,5.2-j*.6,k+7.+j)
+				var sign0=1. if j%2 else -1.
+				wave+=(axis*sign0*.62+Vector2(.0,-.78))*(jolt.x+.24*jolt.y)*row[1]
+		"split":
+			# The turf tears: sideways away from the crack, short and dry.
+			var jolt=knock(s,e.life,.062,5.9,k)
+			var dir=Vector2(sin(k)*.72+side*.35,-.8).normalized()
+			wave=dir*jolt.x+Vector2(-dir.y,dir.x)*jolt.y*.42
+			bank=.00031*sin(k)*jolt.x
+		"fireball":
+			# The stone slams down, throws the earth back up, and a low thump
+			# runs away under it. The next one is already on its way.
+			var jolt=knock(s,.56,.072,7.6,k)
+			var thump=pulse(s-.05,.17,e.life-.05)*sin(TAU*2.1*s+.4*sin(k))
+			var dir=Vector2(.70*side+.20*sin(k),-1.).normalized()
+			wave=dir*jolt.x+Vector2(-dir.y,dir.x)*jolt.y*.36+Vector2(.20*sin(k*1.3),.17)*thump
+			bank=.00034*(side*.7+.5*sin(k))*(jolt.x+.45*thump)
+		"caldera":
+			# The mountain bursts: down, up, and a long shudder.
+			var jolt=knock(s,.86,.066,4.1,k)
+			var boom=pulse(s-.09,.24,e.life-.09)
+			var dir=Vector2(.30*side+.22*sin(k),-1.).normalized()
+			wave=dir*jolt.x+Vector2(-dir.y,dir.x)*jolt.y*.40
+			wave+=Vector2(.36*grain(s*3.1,k+1.),.44*grain(s*3.7,k+2.))*boom
+			bank=.00036*(side*.6+.5*sin(k))*jolt.x+.00020*boom*grain(s*2.2,k+3.)
+	heave+=wave*force
+	heel+=bank*force
+	var share=clampf(force/HEAVY[e.kind][0],.0,1.)
+	var tint=e.tint*share*pulse(s,.13,minf(e.life*.86,2.6))
+	if tint>.0:
+		edge_ink+=e.ink*tint
+		edge_axis+=e.axis*tint
+
+# A Caldera shakes from the warning to the last ash. It follows the clock of
+# the battle, like the cone itself, so a loaded match or a wait for the
+# ground to be free stays in step. The pulses come as hits on top.
+func rumble(z):
+	var t=z.age+minf(.025,g.step_bank)
+	var force=heavy_gain(z.p)
+	if force<=.003:return false
+	var open=CONE_OPENS+maxf(.0,z.life-CONE_LIFE)
+	var warning=.46*smoothstep(.0,.95,t)
+	var rising=.54*smoothstep(.0,1.45,t-open)
+	var env=(warning+rising)*(1.-smoothstep(open+2.55,z.life-.03,t))*force
+	# The mountain holds its breath around each pulse, so that the hit stands out.
+	for n in 3:
+		var gap=t-open-n*CONE_BEAT
+		# The first pulse may wait for the ground: never lean on its time early.
+		env*=1.-.62*(smoothstep(-.16,-.01,gap) if n else smoothstep(.0,.07,gap))*(1.-smoothstep(.16,.46,gap))
+	if env<=.0005:return false
+	var k=3.1*(z.token%97)
+	var low=Vector2(grain(t*1.9,k),grain(t*2.3,k+1.))
+	var mid=Vector2(grain(t*4.6,k+2.),grain(t*5.3,k+3.))
+	var high=Vector2(grain(t*10.2,k+4.),grain(t*11.7,k+5.))*(1.+.5*grain(t*1.4,k+6.))
+	heave+=(low*13.5+mid*7.6+high*4.4)*env
+	heel+=.0085*env*(.8*grain(t*1.5,k+7.)+.3*grain(t*4.1,k+8.))
+	return true
 
 # Contact impulses age in presentation seconds. The broad undertow
 # follows the live crest on the simulation clock, including speed changes.
@@ -222,13 +378,6 @@ func ground_motion(e,force):
 			wave=Vector2(.28*side,-.86)*first
 			wave+=(across*shear+Vector2(-across.y,across.x)*knock)*beat
 			bank=.000194*beat*sin(a*.67+.23)+.000073*side*first
-		"fireball":
-			# The meteor slams down, kicks earth back up and rolls away.
-			var strike=pulse(s,e.attack,.191)
-			var recoil=pulse(s-.113,.122,.386)
-			var grit=pulse(s-.177,.116,e.life-.177)*sin(a*.71-.26)
-			wave=Vector2(.46*side*(strike-.68*recoil)+.094*grit,.415*recoil-1.02*strike+.129*grit)
-			bank=.000146*side*(strike-.71*recoil)
 		"collapse":
 			# The wall loses support before the roof. A tower leans farther
 			# and takes longer to fold than a lodge at the same distance.
@@ -287,7 +436,7 @@ func ground_motion(e,force):
 			if e.kind=="gust":
 				wave+=Vector2(.42,.24)*sin(a+.25)*drag
 				bank=.00039*surge
-		"caldera","bridge","upwell","undertow":
+		"bridge","upwell","undertow":
 			var lift=pulse(s,e.attack,e.attack*2.84)
 			var settle=pulse(s-e.attack*.93,e.attack*1.77,e.life-e.attack*.93)
 			var sign0=-1. if e.kind=="undertow" else 1.
@@ -341,13 +490,15 @@ func advance(dt):
 	edge_axis=Vector2.ZERO
 	displacement=Vector2.ZERO
 	sway=Vector2.ZERO
+	heave=Vector2.ZERO
+	heel=.0
 	roll=.0
 	if strength<=0. or still():
-		if !events.is_empty():clear()
+		if !events.is_empty() or !blows.is_empty():clear()
 		resting=true
 		return
 	var has_zones=is_instance_valid(g.rites) and !g.rites.zones.is_empty() and g.distance<62.
-	if events.is_empty() and !has_zones:
+	if events.is_empty() and blows.is_empty() and !has_zones:
 		resting=true
 		return
 	var demand=.0
@@ -361,6 +512,30 @@ func advance(dt):
 			continue
 		e.score=e.amp*gain(e.p)
 		demand+=ground_motion(e,e.score)
+	# From the newest stone to the oldest: each one takes the ground over from
+	# the last, or its slam would drown in the rebound of the stone before it.
+	# Only a stone about as strong on this screen can do that. One that lands far
+	# outside the view must not calm the storm in front of the player.
+	var landing=[]      # newer stones still on their way down: age, force
+	var landed=.0       # the strongest of those that are through
+	for i in range(blows.size()-1,-1,-1):
+		var e=blows[i]
+		e.age+=dt
+		if e.age>=e.life:
+			blows.remove_at(i)
+			continue
+		var force=e.amp*heavy_gain(e.p)
+		if e.kind=="fireball":
+			var full=force
+			var hush=smoothstep(.35,.7,landed/maxf(full,.001))
+			for x in landing:hush=maxf(hush,smoothstep(.0,TAKEOVER,x[0])*smoothstep(.35,.7,x[1]/maxf(full,.001)))
+			force*=1.-.72*hush
+			if e.age<TAKEOVER:
+				# A weaker stone that came down later has no say any more.
+				while !landing.is_empty() and landing.back()[1]<=full:landing.pop_back()
+				landing.append([e.age,full])
+			else:landed=maxf(landed,full)
+		heavy_motion(e,force)
 	var has_wave=false
 	if has_zones:
 		var hits=sway
@@ -370,6 +545,7 @@ func advance(dt):
 			if z.id=="tsunami":
 				water+=undertone(z)
 				has_wave=true
+			elif z.id=="caldera" and rumble(z):has_wave=true
 		# Several nearby crests share one rolling sea. Ease toward a
 		# weighted average of that motion alone, so a fresh hull strike,
 		# shore break or spell can still come through at full strength.
@@ -378,7 +554,7 @@ func advance(dt):
 			var keep=1./(1.+.69*excess*excess/(.25+excess))
 			sway=hits.lerp(sway,keep)
 			roll=lerpf(strike_roll,roll,keep)
-	if events.is_empty() and !has_wave:
+	if events.is_empty() and blows.is_empty() and !has_wave:
 		resting=true
 		return
 	var target=control_gain()
@@ -399,9 +575,20 @@ func advance(dt):
 		roll*=damping
 	var power=sway.length()
 	if power>9.35:sway*=soft_peak(power,9.35,PEAK)/power
+	roll=signf(roll)*soft_peak(absf(roll),.00307,BANK)
 	sway*=weight
+	roll*=weight
+	if heave!=Vector2.ZERO or heel!=.0:
+		# Aiming and boxing calm these as well, but an island that breaks open
+		# is still felt through them. A click always goes through the picture
+		# the player sees: the pick ray starts at this very camera.
+		var hold=clampf(strength,.0,1.)*pow(control,.6)
+		sway+=heave*hold
+		power=sway.length()
+		if power>HEAVY_SHOULDER:sway*=soft_peak(power,HEAVY_SHOULDER,HEAVY_PEAK)/power
+		roll+=heel*hold
+		roll=signf(roll)*soft_peak(absf(roll),HEAVY_BANK*.7,HEAVY_BANK)
 	displacement=sway
-	roll=signf(roll)*soft_peak(absf(roll),.00307,BANK)*weight
 
 # The lens is rebuilt from the unmodified orbit each frame. Every
 # profile rotates about that solved eye, including high-frequency spells.

@@ -1,5 +1,6 @@
 shader_type spatial;
 render_mode diffuse_burley, specular_schlick_ggx;
+#include "res://land_air.gdshaderinc"
 
 // Motion is a skin on the supplied mesh. No secondary shell, eye or
 // claw geometry is drawn. All time inputs freeze with the game clock.
@@ -126,4 +127,5 @@ void fragment(){
 	EMISSION=ALBEDO*bounce.rgb*.064;
 	NORMAL_MAP=texture(shell_normal,UV).rgb;
 	NORMAL_MAP_DEPTH=.573;
+	EMISSION+=land_air(VERTEX,VIEW,VIEW_MATRIX);
 }

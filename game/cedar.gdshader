@@ -1,4 +1,5 @@
 shader_type spatial;
+#include "res://land_air.gdshaderinc"
 // Flush laid cedar, staggered butt joints, pitch between the boards and
 // narrow transverse supports. Floors remain opaque under all light levels.
 float random2d(vec2 v){
@@ -32,4 +33,5 @@ void fragment(){
 	ROUGHNESS=.88;
 	SPECULAR=.12;
 	EMISSION=base*.061;
+	EMISSION+=land_air(VERTEX,VIEW,VIEW_MATRIX);
 }

@@ -17,6 +17,8 @@ const RAIN=["#c3cdd2",1.75,.80,"#4f6272",2.50,"#74838b",.0026,"#5d7078",.18,.86,
 const SLEET=["#c3cdd2",1.30,.80,"#4f6272",1.20,"#74838b",.0026,"#5d7078",.18,.86,.18,.94,[-.004,.003,.010],[-.004,.002,.006],1.14,"#3e4a54","#56646d","#84929a","#74828a","#87949c","#4e5b65"]
 const WINTER=["#ffe9cc",1.22,.62,"#8aa3cc",.56,"#d5dfe9",.0023,"#8fa6c8",.36,.84,.16,1.0,[-.006,.002,.020],[.012,.003,-.012],1.10,"#5f89b6","#9dbad6","#e8e8e6","#cfdbe8","#fff4e4","#9fb2cc"]
 const NIGHT=["#8ba4f2",.94,.92,"#a4b4ff",.244,"#22305c",.0007,"#3d5ca0",.34,.87,.10,1.08,[.0,.0,.004],[.012,.002,-.010],1.02,"#060b20","#0d1838","#223a6c","#1a2c56","#34497a","#131d3c"]
+# A golden evening, only on maps of a match that ask for it (air.gold).
+const GOLD=["#ffd28a",2.75,.44,"#77809a",1.15,"#e9c98c",.0014,"#8c8590",.55,.87,.18,1.05,[-.004,.002,.018],[.026,.008,-.030],1.09,"#6f8a86","#d6ab55","#ffc05a","#f0c070","#ffdc98","#a98660"]
 const VENT=["#e0986a",2.8,.56,"#64585f",2.95,"#4a2c28",.0032,"#5c4e46",.55,.95,.12,1.0,[-.004,.0,.010],[.022,.002,-.022],1.02,"#1a141e","#7d3428","#f06a2a","#6a3028","#e8844c","#4a2a2c"]
 static var rows={}
 var now={}
@@ -39,7 +41,7 @@ static func unpack(row):
 
 func _init():
 	if rows.is_empty():
-		for pair in [["day",DAY],["dry",DRY],["late",LATE],["dusk",DUSK],["dawn",DAWN],["rain",RAIN],["sleet",SLEET],["winter",WINTER],["night",NIGHT],["vent",VENT]]:rows[pair[0]]=unpack(pair[1])
+		for pair in [["day",DAY],["dry",DRY],["late",LATE],["dusk",DUSK],["dawn",DAWN],["rain",RAIN],["sleet",SLEET],["winter",WINTER],["night",NIGHT],["vent",VENT],["gold",GOLD]]:rows[pair[0]]=unpack(pair[1])
 	now=rows.day.duplicate()
 	strip=Image.create_empty(256,1,false,Image.FORMAT_RGBH)
 	lut=ImageTexture.create_from_image(strip)
@@ -53,6 +55,8 @@ func toward(id,amount):
 func resolve(c,fire,t):
 	var cycle=fposmod(t,144.)
 	var first=dawn_hint if dawn_hint>=.0 else smoothstep(80.,92.,cycle)*(1.-smoothstep(136.,143.9,cycle))
+	var air=c.hour()
+	if air!=null and dawn_hint<.0:first=air.dawn
 	dawn=first
 	now=rows.day.duplicate()
 	toward("dry",c.state.y*.9)
@@ -60,6 +64,7 @@ func resolve(c,fire,t):
 	var low=smoothstep(.42,.95,c.dusk)
 	toward("dusk",low*(1.-first))
 	toward("dawn",low*first)
+	if air!=null:toward("gold",air.gold)
 	toward("winter",c.state.z*(1.-.72*low))
 	var shower=c.state.w*(1.-.35*c.state.z)
 	var snow=shower*c.state.z

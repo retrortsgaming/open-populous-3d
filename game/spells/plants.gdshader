@@ -2,6 +2,7 @@ shader_type spatial;
 // Shoots and flowers of Bloom. They unbend out of the soil from the centre outward and keep growing leaves.
 //   INSTANCE_CUSTOM birth, life, seed, height     COLOR blossom colour
 render_mode cull_disabled, diffuse_burley, specular_disabled;
+#include "res://land_air.gdshaderinc"
 uniform float clock;
 varying vec3 paint;
 varying float tip;
@@ -42,4 +43,5 @@ void fragment(){
 	EMISSION=paint*petal*.16;
 	ROUGHNESS=.82;
 	BACKLIGHT=paint*.45;
+	EMISSION+=land_air(VERTEX,VIEW,VIEW_MATRIX);
 }

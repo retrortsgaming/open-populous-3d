@@ -98,7 +98,9 @@ func ratio():return clampf(float(s().timer)/need(),0.,1.)
 func progress():
 	var here=crew().size()
 	return "%d / %d on the rope"%[mini(here,task().n),task().n] if here<LEAST else "%d on the rope   %d%%"%[hands(),int(100.*ratio())]
+func lacking():return v.short_handed(site(),LEAST)
 func hint():
+	if lacking():return v.more_over()
 	if crew().size()<LEAST:return ""
 	if foes(site(),3.)>0:return "They're in among the haulers. Clear them off the rope."
 	return "Choose Pull now when the swell lifts her. More hands pull faster, up to eight."

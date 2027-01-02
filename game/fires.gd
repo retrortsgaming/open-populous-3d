@@ -141,7 +141,7 @@ func valid_target(domain,record):
 
 func rainy():
 	# Smoothed weather and camera visibility are presentation only.
-	return g.climate.targets(g.elapsed)[3]>=.53
+	return g.climate.law(g.elapsed,!g.shared)[3]>=.53
 
 func roof_shape(domain,record):
 	# Heights measured from the mesh's embedded foot, just below the peak.
@@ -174,11 +174,11 @@ func lava(p,side):
 	const BED=.89
 	if g.village:
 		for s in g.village.sites:
-			if s.team!=side and s.p.distance_to(p)<=BED+s.r:strike("site",s,"lava")
+			if !g.tribes.is_ally(s.team,side) and s.p.distance_to(p)<=BED+s.r:strike("site",s,"lava")
 	for t in g.climate.towers:
-		if !t.get("site",0) and t.team!=side and t.p.distance_to(p)<=BED+.47:strike("tower",t,"lava")
+		if !t.get("site",0) and !g.tribes.is_ally(t.team,side) and t.p.distance_to(p)<=BED+.47:strike("tower",t,"lava")
 	for r in g.outposts.records:
-		if r.alive and r.side!=side and r.p.distance_to(p)<=BED+r.scale*.91:strike("post",r,"lava")
+		if r.alive and !g.tribes.is_ally(r.side,side) and r.p.distance_to(p)<=BED+r.scale*.91:strike("post",r,"lava")
 
 func cool_lamp(domain,id):
 	if domain=="post":return
@@ -212,7 +212,7 @@ func strike(domain,r,cause):
 			b=old
 			break
 	if !b:
-		if spots.size()>=CAP:return
+		if !room():return
 		b={"token":serial,"out":.0}
 		serial+=1
 		spots.append(b)
@@ -252,7 +252,7 @@ func _watch(domain,r):
 			return
 	elif left>=WOUNDED or left<=.0 or w.altitude(r.p)<.015 or soaked(r.p):return
 	elif b==null:
-		if spots.size()>=CAP:return
+		if !room():return
 		var shape=roof_shape(domain,r)
 		b={"token":serial,"out":.0,"p":r.p,"age":HELD,"life":ROOF_LIFE,"size0":shape.y,"height":shape.x,"roof":domain,"owner":r.id,"heat":.0,"want":.0}
 		serial+=1
@@ -266,9 +266,9 @@ func _watch(domain,r):
 	b.want=minf(want,.42) if rainy() else want
 
 func _tell(domain,r):
-	if domain!="site" or r.team or g.elapsed-warned<20. or r.kind=="hearth":return
+	if domain!="site" or r.team!=g.me or g.elapsed-warned<20. or r.kind=="hearth":return
 	warned=g.elapsed
-	g.inform("Your "+g.A.ACTIONS[r.kind].title.to_lower()+" is burning. Workers put the fire out when they repair it.",4.)
+	g.tribes.tell(r.team,"Your "+g.A.ACTIONS[r.kind].title.to_lower()+" is burning. Workers put the fire out when they repair it.",4.)
 
 # A hammer on the roof. A small fire is out at once, a building that burns for
 # its wounds has to be mended first (see watch).
@@ -317,9 +317,11 @@ func lamp_blocked(a):
 		return roofs.tower.has(a.get("id",0))
 	return false
 
+var trees
 func _init(game):
 	g=game
 	w=g.world
+	trees=preload("res://treefire.gd").new(game)
 
 func soaked(p):
 	for s in wet.values():
@@ -459,6 +461,16 @@ func clear_view(b):
 			v.node.queue_free()
 		fire_views.erase(b.token)
 
+# A burning roof takes the place of the oldest flame on the ground when there are too many.
+func room()->bool:
+	if spots.size()<CAP:return true
+	for i in spots.size():
+		if !spots[i].has("roof"):
+			clear_view(spots[i])
+			spots.remove_at(i)
+			return true
+	return false
+
 func blaze(p,height,size0,life):
 	if life<=.0 or size0<=.0 or w.altitude(p)<-.012 or soaked(p):return false
 	# Merge overlapping embers instead of stacking identical lights.
@@ -513,7 +525,7 @@ func wash(z):
 	for a in g.climate.lamps:
 		if sheltered(z,a.p):continue
 		if a.get("wet",.0)<=.0:
-			if weather==null:weather=g.climate.targets(g.elapsed,false)
+			if weather==null:weather=g.climate.law(g.elapsed,false)
 			var live=a.burn or a.timer>.15 or weather[0]>.16 or weather[4]>.53
 			if a.has("tower") and a.clock>8. and a.timer<=.0:live=false
 			if live:found+=1
@@ -524,6 +536,7 @@ func wash(z):
 	return found
 
 func step(dt):
+	trees.step()
 	if g.tick_count%6==0:watch()
 	if !wet.is_empty():
 		for key in wet.keys():
@@ -600,7 +613,7 @@ func settle(tail,fade):
 		if !v.has("hearth"):
 			var home=g.hp<=.0 and b.p.distance_squared_to(g.BASE)<.36
 			var rival=g.expedition and g.village!=null and g.village.red_health<=.0 and b.p.distance_squared_to(g.RED)<.36
-			v.hearth=b.out<=.0 and (home or rival)
+			v.hearth=b.out<=.0 and (g.tribes.fallen_hearth(b.p) if g.shared else home or rival)
 		var intensity=1.-smoothstep(HEARTH_HOLD,HEARTH_END,tail) if v.hearth else fade
 		draw(b,v,intensity,tail)
 		v.smoke.position.y=.23*(1.-intensity)
@@ -616,6 +629,7 @@ func snapshot():
 	var record={"spots":spots.duplicate(true),"next":serial,"wet":wet.duplicate(true),"lamps":lamps}
 	# Towers own their saved clock. Only independently timed fires go here.
 	if !timed.is_empty():record.timed=timed
+	if !trees.rows.is_empty():record.trees=trees.snapshot()
 	return record
 
 func restore(saved):
@@ -626,6 +640,7 @@ func restore(saved):
 	spots=saved.get("spots",[]).duplicate(true)
 	wet=saved.get("wet",{}).duplicate(true)
 	serial=saved.get("next",1)
+	trees.restore(saved.get("trees",[]))
 	for b in spots:
 		if b.has("roof"):roofs[b.roof][b.owner]=b
 		view(b)

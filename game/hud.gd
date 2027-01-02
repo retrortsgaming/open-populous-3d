@@ -3,6 +3,7 @@ extends Control
 const Worship=preload("res://worship_hud.gd")
 const RAIL_WIDTH=229.
 const Settlement=preload("res://village.gd")
+const GateView=preload("res://net/gate_view.gd")
 const A=preload("res://catalogue.gd")
 const Looks=preload("res://looks.gd")
 const Carve=preload("res://carve.gd")
@@ -16,6 +17,7 @@ const BRASS=Color("bd874b")
 const HONEY=Color("f1c676")
 const PALE=Color("fff1d2")
 const COOL=Color("85ccff")
+const LEAF=Color("baf582") # a building may stand here, build_light.gdshaderinc
 const RED=Color("ff8368")
 const SOFT=Color("b1cdc4")
 const INLAY=Color("1a2331")
@@ -69,6 +71,7 @@ var paper_alpha=.0
 var line_bottom=0.
 var metrics=[]
 var chip_header=Rect2()
+var chip_taken=[]         # names and bars already drawn in this frame, for the rings and tips of worship_hud.gd
 var chip_oracle=Rect2()
 var chip_action=Rect2()   # the button of a story beat
 var chip_arrows=PackedVector3Array()   # x, resting tip and foot, see story_voice.gd
@@ -83,6 +86,7 @@ var campaign
 var pause
 var orders
 var discovery
+var tips
 var drag_bounds=Rect2()
 var drag_at=-1000
 var drag_alpha=.0
@@ -98,6 +102,8 @@ var last_key=0
 var last_cursor=Vector2.ZERO
 var panel_draws=0
 var panel_waits=false
+var last_chosen=0
+var chosen_ms=-1000
 var draw_total=0
 var draw_count=0
 var scene_us=0
@@ -158,6 +164,7 @@ func _ready():
 	pause=preload("res://pause_page.gd").new(self)
 	orders=preload("res://orders_strip.gd").new(self)
 	discovery=preload("res://encounters.gd").new(self)
+	tips=preload("res://hover_tips.gd").new(self)
 	visibility_changed.connect(discovery.reset)
 	visibility_changed.connect(func():
 		if visible:back_ms=Time.get_ticks_msec())
@@ -198,12 +205,13 @@ func dress():
 # Map dots keep a dark rim over pale beaches and snow. Rasterize the
 # six tiny concentric markers together once, avoiding per-frame triangles.
 func prepare_chart():
-	var sheet=Image.create_empty(192,32,false,Image.FORMAT_RGBA8)
+	var sheet=Image.create_empty(224,32,false,Image.FORMAT_RGBA8)
 	var dots=[
 		[3.,2.4,1.67,SHADE,COOL],[3.,2.4,1.67,SHADE,RED],
 		[8.,6.65,5.25,SHADE,Color("128ecc")],[8.,6.65,5.25,Color("551706"),Color("fc3c12")],
 		[4.5,3.6,2.24,WOOD,PALE],
-		[3.6,3.08,1.56,Color("0966a2"),Color("fff9d8")]
+		[3.6,3.08,1.56,Color("0966a2"),Color("fff9d8")],
+		[3.8,3.4,2.3,INK,Color.WHITE] # a person of any tribe, tinted while drawing
 	]
 	for k in dots.size():
 		var marker=dots[k]
@@ -221,9 +229,41 @@ func prepare_chart():
 	map_discs=ImageTexture.create_from_image(sheet)
 	map_compass.clear()
 	for j in 57:map_compass.append(Vector2.from_angle(j*TAU/56.))
-func chart_dot(p,k):
-	var extent=3. if k<2 else (8. if k<4 else (4.5 if k==4 else 3.6))
-	brush.draw_texture_rect_region(map_discs,Rect2(p-Vector2.ONE*extent,Vector2.ONE*(extent*2.)),Rect2(k*32,0,32,32))
+# Blue and red of a free match; in a match for several tribes everybody has the
+# colour of the tribe.
+func tribe_ink(team,calm=false):
+	if game.shared:return game.tribes.color(team)
+	return COOL if team==0 or calm else RED
+# The mark of a gate on the chart and the panel, in a match with others with the
+# colour of its tribe.
+func gate_pip(pos,gate,chart=false):
+	rail.gold.gate_pip(pos,gate.own if !game.shared else 0,chart)
+	if game.shared:
+		pip(pos,1.75 if chart else 2.1,INK)
+		pip(pos,1.35 if chart else 1.7,game.tribes.gate_ink(gate))
+# The bar under a gate: the tribe that has it or whose alliance is taking it.
+func gate_side_ink(gate)->Color:
+	if gate.row>=0:return game.tribes.color(gate.row)
+	return game.tribes.color(game.tribes.side.find(gate.side)) if gate.side>0 else SOFT
+func chart_dot(p,k,tint=Color.WHITE):
+	var extent=3. if k<2 else (8. if k<4 else (4.5 if k==4 else (3.6 if k==5 else 3.8)))
+	brush.draw_texture_rect_region(map_discs,Rect2(p-Vector2.ONE*extent,Vector2.ONE*(extent*2.)),Rect2(k*32,0,32,32),tint)
+# Every kind has a shape of its own on the small map: people are dots, a hearth is a
+# house, a gate a diamond, your own Navigator a white star with a blue rim.
+const ROOF=[Vector2(0.,-6.2),Vector2(6.4,-.4),Vector2(4.3,-.4),Vector2(4.3,5.),Vector2(-4.3,5.),Vector2(-4.3,-.4),Vector2(-6.4,-.4)]
+func chart_house(p,tint):
+	var shape=PackedVector2Array(ROOF.map(func(q):return p+q))
+	brush.draw_colored_polygon(shape,tint)
+	brush.draw_rect(Rect2(p+Vector2(-1.3,1.2),Vector2(2.6,3.8)),INK)
+	shape.append(shape[0])
+	brush.draw_polyline(shape,INK,1.8,true)
+const GROW="Click a finished lodge. It gets 4 more beds"
+func chart_star(p):
+	var shape=PackedVector2Array()
+	for i in 10:shape.append(p+Vector2.UP.rotated(i*PI/5.)*(6.6 if i%2==0 else 2.9))
+	brush.draw_colored_polygon(shape,Color.WHITE)
+	shape.append(shape[0])
+	brush.draw_polyline(shape,Color("0b4fc4"),1.9,true)
 # Sidebar art comes from its own packed sheet. Only the two lookout
 # portraits use the original enamel on a dark background.
 func prepare_portraits():
@@ -318,14 +358,14 @@ func label(f,t,x,y,sz,c,align=0,limit=-1):
 	if measuring_draw:
 		text_us+=Time.get_ticks_usec()-mark_us
 		text_calls+=1
-	if game.qa and game.qa.mode in ["ui_trial","interface_trial","rally_trial","menus_trial"]:
+	if game.qa and game.qa.mode in ["ui_trial","interface_trial","rally_trial","menus_trial","hover_trial"]:
 		metrics.append([t,Rect2(p-Vector2(0,f.get_ascent(sz)),Vector2(length0,f.get_height(sz))),sz,limit])
 func ink(t,x,y,sz=17,c=PALE,center=false):
 	label(strong,t,x,y,sz,c,1 if center else 0)
 func word(t,x,y,sz=18,c=PALE,center=false):
 	label(font,t,x,y,sz,c,1 if center else 0)
 func measured(t,r,sz,limit):
-	if game.qa and game.qa.mode in ["ui_trial","interface_trial","rally_trial","menus_trial"]:metrics.append([t,r,sz,limit])
+	if game.qa and game.qa.mode in ["ui_trial","interface_trial","rally_trial","menus_trial","hover_trial"]:metrics.append([t,r,sz,limit])
 func meter(x,y,w,h,v,c):
 	if skinned:
 		marks.gauge(Rect2(x,y,w,h),v,c)
@@ -386,8 +426,11 @@ func seal_cell(i):
 	var top=rail.tray_drop
 	var tight=int(rail.close)
 	if ids.size()==2:return Rect2(12,top+368+i*130,206,128)
+	if ids.size()==3:return Rect2(12,top+368-tight+i*(87-tight*2),206,86-tight*2)
 	if game.page_index in [2,3]:
 		if ids.size()==5 and i==4:return Rect2(64,top+542-tight*2,103,86-tight)
+		if ids.size()==7 and i==6:return Rect2(64,top+368-tight+3*(65-tight*3),103,65-tight*3)
+		if ids.size()==9:return Rect2(12+(i%3)*69,top+368-tight+int(i/3)*(87-tight*2),68,86-tight*2)
 		if ids.size()>6:return Rect2(12+(i%2)*103,top+368-tight+int(i/2)*(65-tight*3),103,65-tight*3)
 		return Rect2(12+(i%2)*103,top+368-tight+int(i/2)*(87-tight*2),103,86-tight*2)
 	var x=12+(i%3)*69
@@ -423,7 +466,7 @@ func chart(g):
 		relief_map.follow(g.world)
 		brush.draw_texture_rect(relief_map.get_texture(),mapbox,false,rail.gold.map_tint)
 	else:brush.draw_texture_rect(g.world.map_tex,mapbox,false,rail.gold.map_tint)
-	var scale0=mapbox.size/Vector2(120,88)
+	var scale0=mapbox.size/g.world.view
 	var c=mapbox.get_center()
 	orders.chart(c,scale0)
 	# Selected people keep their blue ring with an ivory center. The home,
@@ -431,24 +474,31 @@ func chart(g):
 	var selected={}
 	for u in g.chosen:selected[u.id]=true
 	var marks0={}
+	var dots=[]
 	var frame=mapbox.grow(-2.)
 	for u in g.units:
 		if u.ship:continue
 		var m=(c+u.p*scale0).round()
 		if !frame.has_point(m):continue
-		var mark=5 if selected.has(u.id) else int(u.team!=0 and !u.untouchable)
+		var mark=5 if selected.has(u.id) else int(u.team!=game.me and !u.untouchable)
+		if game.shared:mark=5 if mark==5 else 10+u.team
 		if marks0.has(m) and (mark!=5 or marks0[m]==5):continue
 		marks0[m]=mark
-		chart_dot(m,mark)
+		# Chosen people lie on top of the others.
+		if mark>=10:chart_dot(m,6,game.tribes.color(mark-10))
+		elif game.shared:dots.append(m)
+		else:chart_dot(m,mark)
+	spill_gems()
+	for m in dots:chart_dot(m,5)
 	if g.fleet:
 		for o in g.fleet.items:
 			var m=(c+o.p*scale0).round()
 			if mapbox.has_point(m):
 				pip(m,1.25,INK)
-				pip(m,.85,SHELL if !o.team else RED)
+				pip(m,.85,g.tribes.color(o.team) if g.shared else (SHELL if !o.team else RED))
 	for gate in g.gates:
 		var pos=(c+gate.p*scale0).round()
-		rail.gold.gate_pip(pos,gate.own,true)
+		gate_pip(pos,gate,true)
 		if gate.fight:
 			if mapped:alarm_ring(pos)
 			else:brush.draw_arc(pos,8.,0,TAU,36,PALE,1.,true)
@@ -458,20 +508,19 @@ func chart(g):
 	orders.camps(c,scale0)
 	Worship.chart(self,c,scale0)
 	discovery.scout_chart(c,scale0)
-	for p in [g.BASE,g.RED]:
+	if g.shared:hearths(g,c,scale0,mapped)
+	for p in ([g.BASE,g.RED] if !g.shared else []):
 		var pos=(c+p*scale0).round()
-		chart_dot(pos,2+int(p==g.RED))
-		pip(pos,.91,PALE)
+		chart_house(pos,COOL if p==g.BASE else RED)
 		if mapped and p==g.BASE and g.home_flash>0:alarm_ring(pos)
 	if g.respawn<=0. and g.leader!=null:
 		var hp0=(c+g.leader.p*scale0).round()
 		# The navigator stands beside the home mark, never on top of it.
 		if mapped:
-			var gap=hp0-(c+g.BASE*scale0).round()
+			var gap=hp0-(c+g.tribes.list[g.me].home*scale0).round()
 			if gap.length_squared()<56.:hp0+=(gap.normalized() if gap.length_squared()>1. else Vector2(.7,-.7))*(8.-gap.length())
 		if mapbox.has_point(hp0):
-			pip(hp0,1.5,INK)
-			pip(hp0,1.1,SHELL)
+			chart_star(hp0)
 	for ford in g.active_crossings:
 		if g.world.altitude(ford)<0:brush.draw_arc(c+ford*scale0,4.7,0,TAU,20,HONEY,1.3,true)
 	var pt=c+g.centre*scale0
@@ -527,16 +576,21 @@ func view_wedge(g,pt):
 func army_selected(g):
 	if g.chosen.is_empty():return false
 	for u in g.chosen:
-		if u.team or u.ship or u.get("garrison",0) or u.get("reserved_watch",0) or u.role in ["hand","echo","turncoat"]:return false
+		if u.team!=game.me or u.ship or u.get("garrison",0) or u.get("reserved_watch",0) or u.role in ["hand","echo","turncoat"]:return false
 	var count=0
 	for u in g.units:
-		if !u.team and !u.ship and !u.get("garrison",0) and !u.get("reserved_watch",0) and u.role not in ["hand","echo","turncoat"]:
+		if u.team==game.me and !u.ship and !u.get("garrison",0) and !u.get("reserved_watch",0) and u.role not in ["hand","echo","turncoat"]:
 			count+=1
 			if count>g.chosen.size():return false
 	return count==g.chosen.size()
 
 func population_box(g):
 	return Rect2(13,292+rail.stats_drop,119 if g.expedition else 204,35)
+# This player only watches: every order on the panel is shut and says why.
+func fallen()->bool:return game.shared and !game.tribes.alive(game.me)
+func lock_on(id)->String:
+	var why=campaign.restriction(id)
+	return game.tribes.BEATEN if why=="" and fallen() else why
 func side_button(id,r,text0,key=""):
 	var hot=r.has_point(cursor)
 	if skinned:
@@ -558,6 +612,14 @@ func side_button(id,r,text0,key=""):
 		label(strong,key,r.position.x+14,a.y+5,13,HONEY,1)
 		label(strong,text0,a.x+9,a.y+5,15,PALE if !hot else SHELL,1,r.size.x-26)
 	else:label(strong,text0,a.x,a.y+5,16,PALE if !hot else HONEY,1,r.size.x-8)
+# The building that was clicked, in the words of the hint under the pointer.
+func site_words(site)->String:
+	var words="Hearth" if site.kind=="hearth" else A.ACTIONS[site.kind].title
+	if site.has("outpost"):words="Outpost"
+	if site.team!=game.me:return game.tribes.called(site.team)+" "+words.to_lower()+(", ally" if game.shared and game.tribes.friend(site.team) else "")
+	if site.state=="upgrading":words+="    /    Expanding"
+	elif site.state=="building":words+="    /    Building"
+	return words
 func status(g):
 	var status0=str(g.chosen.size())+" selected"
 	if g.chosen.is_empty():
@@ -565,11 +627,7 @@ func status(g):
 		if g.village and g.village.selected:
 			var site=g.village.registry.get(g.village.selected)
 			if site and site.state!="ruin":
-				status0="Hearth" if site.kind=="hearth" else A.ACTIONS[site.kind].title
-				if site.has("outpost"):status0="Outpost"
-				if site.team:status0="Rival "+status0.to_lower()
-				elif site.state=="upgrading":status0+="    /    Expanding"
-				elif site.state=="building":status0+="    /    Building"
+				status0=site_words(site)
 	if g.chosen.size()>1 and g.chosen[0].role=="hand" and g.chosen.all(func(u):return u.role=="hand"):
 		status0="%d builders"%g.chosen.size()
 	if g.chosen.size()==1:
@@ -580,12 +638,17 @@ func status(g):
 	if g.get("waypoints") and !g.chosen.is_empty():
 		var badge=g.waypoints.badge(g.chosen[0])
 		if badge!="":status0=badge+"    /    "+str(g.chosen.size())+" selected"
+	var flock=g.fleet.picked() if g.fleet else []
+	if flock.size()+g.chosen.size()>1 and !flock.is_empty():
+		var flying=flock.filter(func(c):return c.air).size()
+		if g.chosen.is_empty() and flying in [0,flock.size()]:status0="%d %s"%[flock.size(),"balloons" if flying else "skiffs"]
+		else:status0="%d selected"%(flock.size()+g.chosen.size())
 	if orders.producing():status0=g.rally.label()
 	var outpost=orders.focused_post()
 	if outpost:status0="Outpost" if outpost.has("outpost") else "Lookout"
 	if discovery.scouting():status0="Battle scout"
 	if g.armed!="" and g.chosen.is_empty():status0=A.ACTIONS[g.armed].title
-	elif g.fleet and g.fleet.current:
+	elif flock.size()==1 and g.chosen.is_empty():
 		var c=g.fleet.selected()
 		if c:status0=("Balloon" if c.air else "Skiff")+"   "+str(c.passengers.size())+" aboard"
 		if c and c.air:status0="Balloon   "+("empty" if c.passengers.is_empty() else g.fleet.manifest(c).trim_suffix(" aboard"))
@@ -611,7 +674,7 @@ func training_summary():
 	if game.training.is_empty():return ""
 	var job=game.training[0]
 	var title0=A.ACTIONS[job.role].title
-	var left=str(ceili(maxf(.0,job.left)))+"s"
+	var left=str(ceili(maxf(.0,job.left)/game.tribes.pace(game.me)))+"s"
 	var more="    +%d"%(game.training.size()-1) if game.training.size()>1 else ""
 	return title0+"    "+left+more
 func sidebar():
@@ -634,7 +697,11 @@ func sidebar():
 			label(strong,"F"+str(4+i)+"  "+name0,tile.get_center().x,tile.position.y+22,15,INK,1,105)
 			buttons.append([A.LAB[i],tile])
 	var stamp0=g.climate.label
-	if g.climate.state.w>.61:stamp0="Snowfall" if g.climate.state.z>.5 else "Rain"
+	if g.climate.state.w>.61:
+		var falls="Snowfall" if g.climate.state.z>.5 else "Rain"
+		# In a match the hour stays on the chip, whatever falls.
+		if g.climate.hour()==null:stamp0=falls
+		elif stamp0!="Snowy night":stamp0+=", "+falls.to_lower()
 	if g.climate.erupt>.69 and g.centre.distance_to(g.world.VENT)<20.:stamp0="Eruption"
 	var w0=ceilf(width(carved,stamp0,15)+74.) if skinned else maxf(112.,ceilf(width(strong,stamp0,15)+52.))
 	var x=size.x-w0-22
@@ -724,16 +791,48 @@ func project_point(screen,ground):
 	if !g.village or screen.x<RAIL_WIDTH or g.distance>=54.:return ground
 	var expanding=g.armed=="upgrade"
 	if !expanding:
-		if g.armed!="" or !g.chosen.any(func(u):return u.role=="hand" and !u.team and !u.ship):return ground
+		if g.armed!="" or !g.chosen.any(func(u):return u.role=="hand" and u.team==game.me and !u.ship):return ground
 		if ground!=null:
 			for gate in g.gates:
 				if ground.distance_squared_to(gate.p)<=7.29:return ground
 	var s=pick_site(screen,ground)
-	if s==null or s.team or s.state=="ruin":return ground
+	if s==null or s.team!=game.me or s.state=="ruin":
+		if expanding or s!=null:return ground
+		var lot=pick_tree(screen,ground)
+		return lot.p if lot else ground
 	if expanding:return s.p if s.kind=="lodge" else ground
 	if s.state in ["upgrading","building"] or g.village.health(s)<s.max-.1:return s.p
 	return ground
 
+# The tree under the pointer, its trunk or its crown: the ground behind it can lie
+# several steps further on. Only while nobody but builders is selected.
+func pick_tree(screen,ground):
+	var g=game
+	if g.chosen.any(func(u):return u.role!="hand"):return null
+	var found=null
+	var best=1.
+	for lot in g.village.groves:
+		if lot.stock<=0 or ground!=null and lot.p.distance_squared_to(ground)>196. or !g.visible_at(lot.p):continue
+		var prop=g.world.props[lot.i]
+		if prop.get("cleared",false):continue
+		var top=g.world.spot(lot.p,prop.size*1.05)
+		if g.cam.is_position_behind(top):continue
+		var upper=g.cam.unproject_position(top)
+		if absf(upper.x-screen.x)>220.:continue
+		var lower=g.position2(lot.p,.05)
+		var wide=upper.distance_to(g.cam.unproject_position(top+g.cam.basis.x*prop.size*.30))
+		var ratio=Geometry2D.get_closest_point_to_segment(screen,lower,upper).distance_to(screen)/maxf(7.,wide)
+		if ratio<best:
+			best=ratio
+			found=lot
+	return found
+
+# The maps of a shared match name their gates themselves.
+func named_gate(id):
+	if game.shared:
+		for gate in game.gates:
+			if gate.name.to_lower()==id:return gate
+	return null
 func release_button(s,b):
 	if b==MOUSE_BUTTON_LEFT and stone.prefs.visible:stone.prefs.release(s);return
 	rail.let_go(s,b)
@@ -744,6 +843,7 @@ func press(s,b,shift=null,ctrl=null,alt=null):
 		else:book.respond(s,b)
 		return true
 	var g=game
+	if b==MOUSE_BUTTON_LEFT and g.state=="play" and g.armed=="" and toast and toast.press(s):return true
 	if g.state=="play" and b==MOUSE_BUTTON_RIGHT and g.armed!="":
 		rail.result(g.armed,"cancel")
 		if g.get("journal_hook"):g.trace_intent("cancel")
@@ -756,7 +856,7 @@ func press(s,b,shift=null,ctrl=null,alt=null):
 	if b==MOUSE_BUTTON_RIGHT:
 		if g.state=="play" and mapbox.has_point(s):
 			rail.contact("map",b)
-			var p=(s-mapbox.get_center())/mapbox.size*Vector2(120,88)
+			var p=(s-mapbox.get_center())/mapbox.size*g.world.view
 			var camp=discovery.map_camp(s)
 			if !discovery.scouting():
 				var exact=campaign.target
@@ -777,14 +877,19 @@ func press(s,b,shift=null,ctrl=null,alt=null):
 			for i in deck0.size():
 				if !hit(deck0[i],seal_cell(i),s):continue
 				var id=deck0[i]
-				if A.ACTIONS[id].kind=="train":
+				if fallen():
+					rail.contact(id,b)
+					rail.result(id,"deny")
+					g.reject(g.tribes.BEATEN)
+				elif A.ACTIONS[id].kind=="train":
 					rail.contact(id,b)
 					rail.result(id,"cancel" if g.training.any(func(job):return job.role==id) else "deny")
 					g.refund(id)
 				elif A.ACTIONS[id].kind=="spell" and g.worship and g.worship.Rules.on("stores") and g.worship.stores.KEEP.has(id):
 					rail.contact(id,b)
-					g.trace_intent("pour",null,id)
-					g.worship.stores.toggle(id)
+					if !g.orders.hold("pour",null,id):
+						g.trace_intent("pour",null,id)
+						g.worship.stores.toggle(id)
 				else:g.cancel_target()
 				return true
 		return s.x<RAIL_WIDTH
@@ -796,6 +901,9 @@ func press(s,b,shift=null,ctrl=null,alt=null):
 		if side:
 			rail.contact(id,b)
 			rail.command(id)
+		if g.state=="play" and id in ["hero","all","builders"] and fallen():
+			g.reject(g.tribes.BEATEN)
+			return true
 		if g.state=="play" and A.ACTIONS.has(id):g.arm(id);return true
 		if g.state=="play" and id.begins_with("deck"):g.deck(int(id[-1]));return true
 		var campaign_sound=campaign.active() and id in ["objective_top","objective","mission_next","replay"]
@@ -810,6 +918,12 @@ func press(s,b,shift=null,ctrl=null,alt=null):
 			return true
 		if g.state=="pause" and pause.action(id):return true
 		if campaign.action(id):return true
+		var gate=named_gate(id)
+		if gate:
+			g.tracking=false
+			g.focus=gate.p
+			g.zoom=21.
+			return true
 		match id:
 			"settings","archive":book.open(id)
 			"guide":guide()
@@ -830,6 +944,7 @@ func press(s,b,shift=null,ctrl=null,alt=null):
 				g.tracking=false
 				g.focus=g.gates[2 if id=="crown" else 3].p
 				g.zoom=21.
+			"together":g.lobby.open()
 			"exit":g.close_game()
 			"find":g.pick_dir()
 			"menu":g.return_to_title()
@@ -859,7 +974,7 @@ func press(s,b,shift=null,ctrl=null,alt=null):
 			"map":
 				g.tracking=false
 				var camp=discovery.map_camp(s)
-				g.focus=camp.p if camp else (s-mapbox.get_center())/mapbox.size*Vector2(120,88)
+				g.focus=camp.p if camp else (s-mapbox.get_center())/mapbox.size*g.world.view
 				g.zoom=19. if camp else 24.
 		return true
 	return g.state!="play" or s.x<RAIL_WIDTH or orders.context.has_point(s)
@@ -872,6 +987,8 @@ func aim_status():
 		aim_action=game.armed
 		aim_ground=game.pointed
 		aim_result=game.reason(aim_ground,aim_action)
+		if game.later.soon(aim_action,aim_result):aim_result=""
+		if aim_result!="" and game.marks:aim_result=game.marks.glow.hint(aim_ground,aim_result)
 	return aim_result
 
 # Called once a frame. Marks move with the camera, so they always redraw.
@@ -915,7 +1032,7 @@ func settle(dt:float):
 	last_tick=g.tick_count
 	# "Land" turns quiet in the same frame as the craft takes the order.
 	var vessel=g.fleet.selected() if g.fleet else null
-	var now=hash([g.chosen.size(),g.notice,g.expiry>.0,Input.get_mouse_button_mask(),g.testing,g.stats,size,[g.village.selected,g.village.wood[0]] if g.village else 0,g.combat.watch.hovered if g.combat and g.combat.watch else 0,book.page,g.fleet.current if g.fleet else 0,[vessel.phase,vessel.passengers.size()] if vessel else ""])
+	var now=hash([g.chosen.size(),g.notice,g.expiry>.0,Input.get_mouse_button_mask(),g.testing,g.stats,size,[g.village.selected,g.village.wood[g.me]] if g.village else 0,g.combat.watch.hovered if g.combat and g.combat.watch else 0,book.page,[g.fleet.squad,g.fleet.teams.hash(),g.groups.size()] if g.fleet else 0,[vessel.phase,vessel.passengers.size()] if vessel else ""])
 	var over=g.cursor.x<RAIL_WIDTH or hint!="" or paper_id!="" or last_note.has_point(g.cursor)
 	if !over and g.cursor!=last_cursor:
 		for item in buttons:
@@ -923,12 +1040,17 @@ func settle(dt:float):
 				over=true
 				break
 	var busy=rail.lively(false) or now!=last_key or (over and g.cursor!=last_cursor) or paper_id!="" or g.drag!=null
-	if g.village and g.village.selected:busy=true
+	# The strip of a chosen building opens smoothly. After that its bar moves like
+	# any other: drawn on every frame it cost a fifth of the time there is.
+	var chosen0=g.village.selected if g.village else 0
+	if chosen0!=last_chosen:chosen_ms=Time.get_ticks_msec()
+	last_chosen=chosen0
+	if chosen0 and Time.get_ticks_msec()-chosen_ms<360:busy=true
 	# The panels fade back in after a scene.
 	if skinned and Time.get_ticks_msec()-back_ms<360:busy=true
 	# Bars that only fill by themselves move on frames without a battle step,
 	# or twenty times a second where there is none.
-	var filling:bool=rail.meters_moving or (g.evening and rail.pulsing())
+	var filling:bool=rail.meters_moving or (g.evening and rail.pulsing()) or chosen0!=0
 	if !busy and !filling:
 		for l in g.lodges:
 			if l.time>0:
@@ -1005,11 +1127,14 @@ func _draw():
 	# No buttons before the page can be seen, not even for its first frame.
 	# In play the panel fades in after a scene, so there it keeps drawing.
 	if opacity<.001 and g.state!="play":return
+	# A match with other people has its own result page, net/lobby_match.gd.
+	if g.shared and g.state in ["won","lost"]:return
 	if book.showing():
 		if g.state=="pause":display()
 		metrics.clear()
 		book.page_frame()
-	elif g.state=="menu":title()
+	elif g.state=="menu":
+		if !(g.lobby and g.lobby.covering()):title()
 	elif g.state=="won":victory_card()
 	else:
 		if g.state=="play":
@@ -1096,6 +1221,9 @@ func title():
 		label(font,"Choose the folder with PopTB.exe.",x,y+232,17,menu.FAINT,1,466)
 	var advance=70 if yes and campaign.available() else 0
 	if advance:campaign.entry_button(x,y+122)
+	if yes:
+		menu.button("together",Rect2(x-234,y+122+advance,468,47),"Multiplayer & Skirmish",false,"together")
+		advance+=57
 	for j in 4:
 		if !yes and j==0:continue
 		var r=Rect2(x-234+(j%2)*239,y+122+advance+int(j/2.)*57,229,47)
@@ -1197,6 +1325,14 @@ func victory_track(x,top,finale):
 		campaign.lantern(Vector2(x,y+94),1.16)
 		label(face,"Mission complete",x,y+154,26,SHELL,1,505)
 
+# A match for several tribes: every hearth that still burns, in its own colour.
+func hearths(g,c,scale0,mapped):
+	for t in g.tribes.list:
+		if t.out>=.0:continue
+		var pos=(c+t.home*scale0).round()
+		chart_house(pos,g.tribes.color(t.row))
+		if (mapped and t.row==g.me and g.home_flash>0) or t.alarm_until>g.tick_count:alarm_ring(pos)
+
 func victory_gates(x,top):
 	var g=game
 	var caption=""
@@ -1215,9 +1351,9 @@ func victory_gates(x,top):
 		var ink0=COOL if gate.own>0 else (RED if gate.own<0 else SOFT)
 		brush.draw_circle(point,24.,INK,true,-1.,true)
 		brush.draw_arc(point,24.,0.,TAU,48,Color(ink0,.63),1.5,true)
-		rail.gold.gate_pip(point,gate.own)
+		gate_pip(point,gate)
 		label(strong,gate.name,point.x,top+316,18,PALE,1,step-6.)
-		var who="Yours" if gate.own>0 else ("Rival" if gate.own<0 else "Neutral")
+		var who="Yours" if gate.own>0 else ("Enemy" if gate.own<0 else "Neutral")
 		label(font,who,point.x,top+341,16,ink0,1,step-6.)
 
 var story_page
@@ -1299,12 +1435,13 @@ func overlay():
 	label(font,heading,x,top+134,18,menu.FAINT,1,532)
 	var subtitle="The hearth has gone dark."
 	if g.expedition:
-		subtitle="Your rivals rule the islands."
+		subtitle="The enemy rules the islands."
 		if g.tide and g.tide.ended!="":subtitle=g.tide.ended
 	if playing_mission:subtitle=campaign.result_line()
 	label(face,subtitle,x,top+192,24,PALE,1,546)
 	var stat="Raids     %d"%g.wave
-	if g.expedition and g.tide:stat="Score     %d to %d"%[g.tide.score[0],g.tide.score[1]]
+	if g.shared:stat="Gates     %d"%g.ranked
+	elif g.expedition and g.tide:stat="Score     %d to %d"%[g.tide.score[0],g.tide.score[1]]
 	if playing_mission:stat="Mission    %02d / %02d"%[g.stage_index+1,g.atlas.count()]
 	label(font,stat+"           Foes fallen     %d           People     %d"%[g.dead,g.player_count],x,top+237,18,PALE,1,540)
 	if playing_mission and campaign.mission:
@@ -1363,6 +1500,33 @@ func chip_y(p,half_width,above):
 	if chip_oracle.size.x>0. and p.x+half_width>chip_oracle.position.x and p.x-half_width<chip_oracle.end.x:
 		y=maxf(y,chip_oracle.end.y+above)
 	return y
+# A match for several tribes: one mark for every gate in the colour of its
+# tribe, and the clock of an alliance that holds them all.
+func shared_status(g):
+	if !g.tide:return
+	var best=0
+	for side in g.tide.held.size():
+		if g.tide.held[side]>g.tide.held[best]:best=side
+	var time=g.tide.held[best]
+	var mine=best==g.tribes.side[g.me]
+	var r=goal_area(444.)
+	field_strip(r,false)
+	var x=r.position.x
+	var pitch=26. if g.gates.size()<6 else 18.
+	for i in g.gates.size():
+		var gate=g.gates[i]
+		var spot=Vector2(x+24+i*pitch,34)
+		pip(spot,2.3,INK)
+		pip(spot,1.8,g.tribes.gate_ink(gate))
+		if gate.fight:marked(spot,10.,HONEY)
+	var said="Hold every gate for %d seconds"%int(g.tide.KEEP)
+	if time>.0:said=("Hold on. " if mine else "Take a gate. " if g.tribes.alive(g.me) else "All gates held. ")+"%d seconds left"%ceili(g.tide.KEEP-time)
+	elif !g.tribes.alive(g.me):said="Your tribe is out of the match"
+	label(bold,said,x+36+g.gates.size()*pitch,40,15,PALE if time<=.0 else (JADE if mine else RED),0,396-g.gates.size()*pitch)
+	if skinned and time>.0:marks.gauge(Rect2(x+12,48,420,3),time/g.tide.KEEP,Carve.LIGHTBLUE if mine else Carve.EMBER)
+
+func tide_count(tide)->String:return "Tide %d / %d"%[tide.turns+1,tide.LAST] if tide.turns<tide.LAST else "Overtime"
+
 func tide_status(g):
 	var tide=g.tide
 	if !tide:return
@@ -1370,7 +1534,7 @@ func tide_status(g):
 	var title0=gate.name
 	var hint0=tide.need(0)
 	# Slack Water decides the match on its own. The gate can wait.
-	if skinned and g.worship and g.worship.slack.on:hint0="Last side standing"
+	if skinned and g.worship and g.worship.slack.on:hint0="Final Battle is on"
 	var ratio0=tide.held[0]/maxf(1.,tide.HOLD)
 	var ratio1=tide.held[1]/maxf(1.,tide.HOLD)
 	var tone=RED if ratio1>0. or tide.force[1]>0 else (JADE if ratio0>.0 else SHELL)
@@ -1388,7 +1552,7 @@ func tide_status(g):
 	rect(x+153,22,1,25,Color(BRASS,.64))
 	label(bold,hint0,x+167,39,15,tone,0,162)
 	rect(x+338,22,1,25,Color(BRASS,.64))
-	var turn="Tide %d / %d"%[tide.turns+1,tide.LAST] if tide.turns<tide.LAST else "Overtime"
+	var turn=tide_count(tide)
 	label(bold,turn,x+390,39,14,SOFT if tide.turns<tide.LAST-4 else HONEY,1,88)
 	var rate=maxf(ratio0,ratio1)
 	if skinned:
@@ -1416,11 +1580,13 @@ func structure_chips(g):
 	var watch=g.combat.get("watch") if g.combat else null
 	var aimed=watch.hovered if watch else -1
 	var focus0=orders.focused_post()
+	orders.plates.clear()
 	for t in g.climate.towers:
 		if !t.has("hp") or t.hp<=0 or !t.has("id"):continue
 		var target=t.id==aimed or (focus0 and t.id==focus0.id)
-		var stationed=t.get("station","")=="manned" and t.team==0
-		if !target and !stationed and t.hp>=t.max:continue
+		var stationed=t.get("station","")=="manned" and t.team==game.me
+		var told=orders.tells_places(t,t.id==aimed)
+		if !target and !stationed and !told and t.hp>=t.max:continue
 		if !g.visible_at(t.p) or (!target and obstructed(t.tower)):continue
 		var head=roof_peak(t.tower,t.p,t.height)
 		if !g.cam.is_position_in_frustum(head):continue
@@ -1429,8 +1595,12 @@ func structure_chips(g):
 		if !target and chip_y(pos,19.,13. if stationed else 1.)>pos.y:continue
 		if stationed and !target:
 			orders.crew_mark(pos-Vector2(0,8),1.2)
+			if told:orders.places_plate(t,pos-Vector2(0,26))
 			if t.hp>=t.max:continue
-		var tone=RED if t.team==1 else (COOL if !t.team else HONEY)
+		elif !target and told:
+			orders.places_plate(t,pos-Vector2(0,8))
+			if t.hp>=t.max:continue
+		var tone=tribe_ink(t.team) if t.team>=0 else HONEY
 		if target:
 			pos.x=clampf(pos.x,screen.position.x+66,screen.end.x-66)
 			pos.y=maxf(34.,chip_y(pos,53.,23.))
@@ -1447,10 +1617,11 @@ func structure_chips(g):
 			else:slab(Rect2(pos.x-width0*.5,pos.y-23,width0,22),Color(SHADE,.86))
 			if stationed:orders.crew_mark(Vector2(pos.x-width0*.5+12,pos.y-12),1.2)
 			label(strong,level,pos.x+inset*.5,pos.y-7,13,tone,1)
+			if told:orders.places_plate(t,pos-Vector2(0,36))
 			if t.team>=0:meter(left,pos.y+6,length0,2,1.-t.clock/(7.25 if t.has("outpost") else watch.RELOAD),HONEY)
 	if !g.village:return
 	for site in g.village.sites:
-		if site.state=="ruin" or (site.kind=="lookout" and site.state=="ready") or (!site.team and site.kind=="hearth"):continue
+		if site.state=="ruin" or (site.kind=="lookout" and site.state=="ready") or (site.team==game.me and site.kind=="hearth"):continue
 		var busy=site.state in ["building","upgrading"]
 		var selected=g.village.selected==site.id and (busy or g.chosen.is_empty()) and !g.fleet.current
 		var hp=g.village.health(site)
@@ -1462,7 +1633,7 @@ func structure_chips(g):
 		if !g.cam.is_position_in_frustum(roof):continue
 		var pos=g.cam.unproject_position(roof).round()-Vector2(0,15)
 		if !screen.has_point(pos):continue
-		var tone=RED if site.team else COOL
+		var tone=tribe_ink(site.team)
 		if selected:
 			pos.x=clampf(pos.x,screen.position.x+89,screen.end.x-89)
 			pos.y=maxf(34.,chip_y(pos,89.,24.))
@@ -1476,6 +1647,7 @@ func structure_chips(g):
 			meter(pos.x-length0*.5,pos.y+6,length0,3,site.progress/maxf(.25,site.duration),HONEY)
 		if selected:
 			var name0="Hearth" if site.kind=="hearth" else A.ACTIONS[site.kind].title
+			if site.has("outpost"):name0="Outpost"
 			var title0=name0+"   "+str(ceili(hp))+" / "+str(ceili(site.max))
 			if protected_site:title0=name0+"    /    Shielded"
 			var width0=width(strong,title0,13)+18
@@ -1518,19 +1690,22 @@ func scene_marks():
 	var g=game
 	marks.begin()
 	reserve_chips(g)
+	chip_taken.clear()
+	var told=null
 	for gate in g.gates:
 		if !g.visible_at(gate.p):continue
 		var c=COOL if gate.own>0 else (RED if gate.own<0 else HONEY)
+		if g.shared:c=g.tribes.gate_ink(gate)
 		if !g.cam.is_position_in_frustum(g.world.spot(gate.p,3.2)):continue
 		var pos=g.position2(gate.p,3.2)
 		if g.distance<55:
 			if pos.x<RAIL_WIDTH+4:continue
-			pos.x=clampf(pos.x,247,size.x-44)
 			pos.y=maxf(pos.y,47.)
 			var title0=gate.name.to_upper()
 			if gate.own>0 and gate.v<1.:title0="RAID";c=RED
 			if gate.fight:title0="CLASH"
 			var dx=roundf(width(strong,title0,13)*.5+10)
+			pos.x=clampf(pos.x,maxf(247.,RAIL_WIDTH+dx+13.),size.x-dx-13.)
 			var goal=campaign.on_gate(gate)
 			pos.y=over_arrow(pos,dx,gate.name)
 			pos.y=chip_y(pos,dx,42. if goal else 19.)
@@ -1540,22 +1715,26 @@ func scene_marks():
 			if marks.on:
 				var alert=gate.fight or title0=="RAID"
 				var wide=dx+9.
+				chip_taken.append(Rect2(pos.x-wide,pos.y-21,wide*2,27))
 				marks.tag(Rect2(pos.x-wide,pos.y-21,wide*2,27))
 				if alert:brush.draw_rect(Rect2(pos.x-wide+2,pos.y-18,wide*2-4,20),Color(Carve.EMBER,.16+.10*sin(Time.get_ticks_msec()*.006)))
-				rail.gold.gate_pip(Vector2(pos.x-wide+11,pos.y-9),gate.own,true)
-				label(carved,title0,pos.x+7,pos.y-5,13,Color("9fd8ff") if gate.own>0 and !alert else (Carve.TROUBLE if c==RED or alert else Carve.HONEY),1)
-				marks.gauge(Rect2(pos.x-wide+20,pos.y,wide*2-27,2),absf(gate.v),Carve.LIGHTBLUE if gate.v>=0 else Carve.RIVAL)
+				gate_pip(Vector2(pos.x-wide+11,pos.y-9),gate,true)
+				label(carved,title0,pos.x+7,pos.y-5,13,c if g.shared and !alert else Color("9fd8ff") if gate.own>0 and !alert else (Carve.TROUBLE if c==RED or alert else Carve.HONEY),1)
+				marks.gauge(Rect2(pos.x-wide+20,pos.y,wide*2-27,2),absf(gate.v),gate_side_ink(gate) if g.shared else Carve.LIGHTBLUE if gate.v>=0 else Carve.RIVAL)
 			else:
 				slab(Rect2(pos.x-dx,pos.y-19,dx*2,24),Color(SHADE,.68))
 				label(strong,title0,pos.x,pos.y-4,13,c,1)
-				meter(pos.x-dx+6,pos.y+1,dx*2-12,2,absf(gate.v),COOL if gate.v>=0 else RED)
+				meter(pos.x-dx+6,pos.y+1,dx*2-12,2,absf(gate.v),gate_side_ink(gate) if g.shared else COOL if gate.v>=0 else RED)
 		else:pip(pos,3,c)
-	var hearth=roof_peak(g.home_node,g.BASE,3.05)
-	if g.visible_at(g.BASE) and g.cam.is_position_in_frustum(hearth):
+		if g.shared and told==null and GateView.hovered(self,gate,pos):told=[gate,pos]
+	if g.shared:GateView.look(self,told)
+	var hearth=roof_peak(g.home_node,g.tribes.list[g.me].home,3.05)
+	if g.visible_at(g.tribes.list[g.me].home) and g.cam.is_position_in_frustum(hearth):
 		var pos=g.cam.unproject_position(hearth).round()-Vector2(0,30)
 		if pos.y>=.0 and chip_y(pos,35.,8.)<=pos.y:
 			pip(pos,2,HONEY)
-			if marks.on:marks.building(Rect2(pos.x-31,pos.y+13,64,5),g.hp/480.,0,g.home_flash>0 and sin(Time.get_ticks_msec()*.02)>.4)
+			chip_taken.append(Rect2(pos.x-34,pos.y-4,70,24))
+			if marks.on:marks.building(Rect2(pos.x-31,pos.y+13,64,5),g.hp/480.,g.me,g.home_flash>0 and sin(Time.get_ticks_msec()*.02)>.4)
 			else:meter(pos.x-34,pos.y+13,68,6,g.hp/480.,RED if g.hp<180 or g.home_flash>0 else COOL)
 	structure_chips(g)
 	Worship.plates(self)
@@ -1575,10 +1754,11 @@ func scene_marks():
 	# The C++ army draws the bars and names the few people with other marks.
 	var folk=marks.swift(lens,eye,half,rim,raider) if barred else null
 	var plain:bool=folk==null
+	orders.mage_mark(lens,eye,half,rim,clip)
 	for u:Dictionary in (g.units if plain else folk):
 		# Most units have no overhead decoration in a close view.
 		# Skip their terrain, frustum and projection work entirely.
-		var agent=u.role=="turncoat" and !u.team
+		var agent=u.role=="turncoat" and u.team==game.me
 		if !globe and !agent and u.id!=campaign.tracked_raider and !u.hero and u.role!="echo" and u.hp>=u.max and u.flash<=.0 and u.stun<=.0 and !u.ward and !u.veil and u.rally<=.0 and u.clean<=.0:continue
 		if u.ship or u.get("garrison",0) or u.get("drown",0.)>0:continue
 		if plain and barred and u.flash<=.0 and u.stun<=.0 and !agent and !u.hero and u.id!=raider and u.role!="echo" and !u.ward and !u.veil and u.rally<=.0 and u.clean<=.0 and marks.quiet(u,clock):continue
@@ -1589,7 +1769,7 @@ func scene_marks():
 		var seen:Vector4=lens*Vector4(root.x,root.y,root.z,1.)
 		if seen.w<=.05 or absf(seen.x)>seen.w or absf(seen.y)>seen.w:continue
 		var pos:=Vector2((1.+seen.x/seen.w)*half.x,(1.-seen.y/seen.w)*half.y)
-		var c=COOL if u.team==0 or u.untouchable else RED
+		var c=tribe_ink(u.team,u.untouchable)
 		if !clip.has_point(pos):continue
 		if globe:gem(pos,1,c);continue
 		if u.stun>0:pos.y-=3
@@ -1632,15 +1812,15 @@ func scene_marks():
 			var m=g.world.up(craft.p)*(g.world.R+craft.alt+(.96 if craft.air else 1.71))
 			if !g.cam.is_position_in_frustum(m):continue
 			var px=g.cam.unproject_position(m)
-			var tone=RED if craft.team else COOL
+			var tone=tribe_ink(craft.team)
 			if g.distance>=45.:pip(px,1.3,tone)
-			elif craft.has("raise") and !craft.team:
+			elif craft.has("raise") and craft.team==game.me:
 				# How far the work is, like the bar of a building site.
 				if chip_y(px,20.,22.)<=px.y:meter(px.x-19,px.y-9,38,3,craft.raise.t,HONEY)
-			elif g.fleet.current==craft.id or craft.touched>0:
+			elif g.fleet.is_picked(craft) or craft.touched>0:
 				if chip_y(px,20.,22.)>px.y:continue
 				if craft.hp<craft.max:meter(px.x-19,px.y-9,38,3,craft.hp/craft.max,tone)
-				if g.fleet.current==craft.id:
+				if g.fleet.is_picked(craft):
 					pip(px+Vector2(0,-17),1.1,SHADE)
 					pip(px+Vector2(0,-17),.82,JADE)
 	if !g.expedition and g.ranked<1 and g.elapsed<115 and g.distance<55:
@@ -1648,10 +1828,12 @@ func scene_marks():
 			if g.world.altitude(p)<0 and g.visible_at(p):
 				pip(g.position2(p,.09),1.4,HONEY)
 	campaign.draw_locator()
+	Worship.tips(self)
 	if g.drag!=null or drag_alpha>0.:selection_frame(g)
 	if g.armed!="" and g.pointed!=null and cursor.x>RAIL_WIDTH:
 		var ok=aim_status()==""
-		var shade=Color("89dfff") if ok else RED
+		# Buildings: the green of the light on the ground (build_light.gdshaderinc).
+		var shade=(LEAF if game.marks and game.marks.glow.holo and game.marks.glow.fits(g.armed) else Color("89dfff")) if ok else RED
 		var center=g.position2(g.pointed,.12)
 		pip(center,2.18,SHADE)
 		pip(center,1.23,shade)
@@ -1682,6 +1864,7 @@ func display():
 	if measuring_draw:rail_us+=Time.get_ticks_usec()-mark_us
 	if g.state!="play":return
 	if campaign.mission:campaign.banner()
+	elif g.shared:shared_status(g)
 	elif g.tide:tide_status(g)
 	if g.basin.active_view():
 		var r=Rect2(243,15,362,41)
@@ -1714,12 +1897,15 @@ func display():
 		msg=guidance if guidance!="" else A.ACTIONS[g.armed].title+"    /    Aim on the ground    /    Right-click to cancel"
 	elif g.armed!="":
 		msg=aim_status()
+		# No lodge under the pointer is not a mistake yet.
+		if g.armed=="upgrade" and msg==g.village.NO_LODGE:msg="" if g.village.growing().any(func(s):return s.team==g.me) else "No lodge can grow now. Build one, or wait until it is finished."
 		if msg=="":
 			var spell=A.ACTIONS[g.armed].kind=="spell"
 			var next="Click to cast" if spell else "Click to place"
-			color=COOL
+			if g.armed=="upgrade":next=GROW
+			color=LEAF if game.marks and game.marks.glow.holo and game.marks.glow.fits(g.armed) else COOL
 			if spell and g.get("casting") and g.pointed!=null and g.casting.distant(g.armed,g.pointed):
-				next="Too far away. Your navigator walks there first, then casts"
+				next="Too far away. Your navigator walks there first, then casts" if !g.leader.ship else "Too far away. Your %s goes closer first, then she casts"%g.fleet.noun(g.leader.ship)
 				color=HONEY
 			var hand=A.ACTIONS[g.armed].title
 			if g.armed=="lookout" and g.village:
@@ -1734,15 +1920,17 @@ func display():
 	elif guidance!="":msg=guidance
 	elif g.fleet and g.fleet.current and g.fleet.selected() and g.fleet.selected().phase=="unloading":msg="Landing in progress. Wait for the crew to disembark."
 	elif g.expiry>0:msg=g.notice
+	elif g.shared and Worship.pointed(self)!="":msg=Worship.pointed(self)
 	elif g.get("casting") and g.casting.id!="":
-		msg=A.ACTIONS[g.casting.id].title+"    /    Your navigator is walking into range    /    Esc to cancel"
+		msg=A.ACTIONS[g.casting.id].title+"    /    "+("Your navigator is walking into range" if !g.leader.ship else "Your %s is going into range"%g.fleet.noun(g.leader.ship))+"    /    Esc to cancel"
 		color=HONEY
 	elif discovery.scouting():msg="Right-click land to fly, a red fighter to attack. The archer shoots by itself. Backspace stops."
 	elif orders.focused_post():msg=orders.post_hint(orders.focused_post())
 	elif orders.producing():msg=orders.rally_hint()
 	elif work_help!="":msg=work_help
 	elif g.basin.active_view():
-		msg="Oracle Basin    /    Click Home to return to the village." if campaign.mission else "Support blue   /   3  Skyfire     7  Firestorm     9  Miasma     Space  Home"
+		msg="Oracle Basin    /    Click Home to return to the village." if campaign.mission else "Support blue with Skyfire, Firestorm or Poison Cloud    /    Space  Home"
+	elif g.fleet and g.fleet.current and g.fleet.squad.size()+g.chosen.size()>1:msg=orders.group_help()
 	elif g.fleet and g.fleet.current:
 		var vessel=g.fleet.selected()
 		if vessel and vessel.has("raise"):msg="Select people, then right-click. They board as soon as "+("the balloon stands." if vessel.air else "the skiff floats.")
@@ -1760,14 +1948,15 @@ func display():
 					msg=orders.twin_guide()
 					break
 	elif campaign.mission:msg=campaign.hint()
-	elif g.tide and g.elapsed<23.:msg="Y  Visit the marked gate. Hold it with two people for the last 26s and keep 12 timber."
+	elif g.shared and g.elapsed<23. and g.tribes.alive(g.me):msg=g.tribes.goal()+"     /     "+g.tribes.Edge.rule()
+	elif g.tide and !g.shared and g.elapsed<23.:msg="Y  Visit the marked gate. Hold it with two people for the last 26s and keep 12 timber."
 	elif !g.expedition and g.ranked==1 and g.elapsed<135:msg=orders.twin_guide()
 	elif !g.expedition and g.elapsed<13:msg="Drag to select     /     Right-click to move and fight     /     B  Crossings     /     T  Follow     /     Esc  Pause"
 	elif g.tracking:msg="Following your people     /     T  Release camera"
 	if skinned:
 		# An open story card already shows this line.
 		if g.lesson and g.lesson.visible and !g.lesson.folded and msg==g.lesson.prompt:msg=""
-		toast.say(msg,Carve.BONE if color==PALE else (Color("9fd8ff") if color==COOL else (Carve.HONEY if color==HONEY else Carve.TROUBLE)),bulletin_kind(msg,color),bulletin_icon(msg,color),x,y)
+		toast.say(msg,Carve.BONE if color==PALE else (color if color==LEAF else Color("9fd8ff") if color==COOL else (Carve.HONEY if color==HONEY else Carve.TROUBLE)),bulletin_kind(msg,color),bulletin_icon(msg,color),x,y)
 	elif msg!="":
 		var span=minf(width(font,msg,17)+42,size.x-277)
 		slab(Rect2(x-span/2,y-69,span,39),Color(SHADE,.91))
@@ -1778,10 +1967,19 @@ func bulletin_kind(msg,color):
 	if game.armed!="":return "order"
 	if game.expiry>0 and msg==game.notice:
 		var low=msg.to_lower()
+		if low.begins_with("enemies ") or low.begins_with("enemy boats"):return "alarm"
+		# My own stone tells what it gave me. Only the birds are a danger to me.
+		if low.contains("   /   send ") or (low.contains(" captured   /") and !low.begins_with("raven")):return "notice"
 		for sign0 in ["attack","raid","burning","lost","fell","under fire","storm","danger"]:
-			if low.contains(sign0):return "alarm"
+			if low.contains(sign0):return "notice" if good_news(msg) else "alarm"
 		return "notice"
 	return "hint"
+# A stone that offers a Firestorm, or a line about a spell of mine, is no danger.
+func good_news(msg)->bool:
+	for start in ["A new Tide Stone","Saving up","You cannot save"]:
+		if msg.begins_with(start):return true
+	var head=msg.get_slice("   /   ",0)
+	return head!=msg and A.ACTIONS.values().any(func(item):return item.kind=="spell" and item.title==head)
 func bulletin_icon(msg,color):
 	var which=bulletin_kind(msg,color)
 	if game.armed!="":return game.armed
@@ -1808,9 +2006,10 @@ func queue_help(id,can_add):
 	var wait_time=.0
 	var last=-1
 	var delay=0
+	var pace:float=game.tribes.pace(game.me)
 	for j in game.training.size():
 		var job=game.training[j]
-		wait_time+=maxf(.0,job.left)
+		wait_time+=maxf(.0,job.left)/pace
 		if job.role==id:
 			last=j
 			delay=ceili(wait_time)
@@ -1827,17 +2026,17 @@ func barrier(item,why):
 	var g=game
 	if why=="Complete a hall first." and g.village:
 		for s in g.village.sites:
-			if !s.team and s.kind=="hall" and s.state=="building":return "Wait for your hall to be finished."
+			if s.team==game.me and s.kind=="hall" and s.state=="building":return "Wait for your hall to be finished."
 		return "Build a hall first (Shift + 2)."
 	if why=="Build a dye house first." and g.village:
 		for s in g.village.sites:
-			if !s.team and s.kind=="dyehouse" and s.state=="building":return "Wait for your dye house to be finished."
+			if s.team==game.me and s.kind=="dyehouse" and s.state=="building":return "Wait for your dye house to be finished."
 		return "Build a dye house first (Shift + 7)."
 	if why.begins_with("No free beds."):return "No free beds. "+orders.bed_help()+"."
 	if why.begins_with("You need") and why.ends_with("light."):
 		return "You need %d more light."%maxi(1,ceili(g.light_cost(A.ACTIONS.find_key(item))-g.mana))
 	if why.begins_with("You need") and why.ends_with("timber.") and g.village:
-		return "You need %d more timber."%maxi(1,item.wood-g.village.wood[0])
+		return "You need %d more timber."%maxi(1,item.wood-g.village.wood[g.me])
 	return why
 # The key belongs on its own baseline against the far edge. The left
 # shoulder joins the actual action, even for the bottom row in a full list.
@@ -1903,8 +2102,8 @@ func shortcut_tip(id):
 	if oracle:
 		if there:message="Click again to return to your hearth."
 		elif campaign.mission:message="Watch the four tribes at the statue. Click again to return home."
-		else:message="Watch the battle at the statue. Support blue with Skyfire, Firestorm or Miasma. Click again to return home."
-	elif A.ACTIONS.has(id) and g.armed!=id:reason=g.can_arm(id)
+		else:message="Watch the battle at the statue. Support blue with Skyfire, Firestorm or Poison Cloud. Click again to return home."
+	elif A.ACTIONS.has(id) and g.armed!=id:reason=g.shows(id)
 	var span=292.
 	var lines=wrap_words(pen,message,16,span)
 	var blocked=wrap_words(bold,reason,15,span)
@@ -1938,15 +2137,16 @@ func tooltip(id):
 	var w=minf(336.,size.x-264.)
 	if w<150:return
 	var limit=w-32
-	var locked=campaign.restriction(id)
-	var why=g.can_arm(id) if locked=="" else locked
+	var pace:float=g.tribes.pace(g.me) # gates of a shared match make it quicker
+	var locked=lock_on(id)
+	var why=g.shows(id) if locked=="" else locked
 	var cost=str(g.light_cost(id))+" light" if item.light else "No cost"
 	if g.light_cost(id)<item.light:cost+=" at your boatyard"
 	if g.expedition and item.get("wood",0)>0:cost+="   •   "+str(item.wood)+" timber"
 	var project=g.expedition and item.kind in ["build","upgrade"]
 	var carpenter=id=="lodge" and !g.expedition
 	if item.get("duration",0)>0 and !project and !carpenter:
-		cost+="   •   "+str(int(item.duration))+"s"+(" training" if item.kind=="train" else " build")
+		cost+="   •   "+str(ceili(item.duration/pace))+"s"+(" training" if item.kind=="train" else " build")
 	if item.cool:cost+="   •   "+str(int(item.cool))+"s cooldown"
 	if g.testing:cost="Free in test mode"
 	var explanation=item.tip if g.expedition else item.get("quick",item.tip)
@@ -1955,23 +2155,23 @@ func tooltip(id):
 	var price=wrap_words(bold,cost,15,limit)
 	var extra=[]
 	if id=="lookout":
-		var home_count=Settlement.standing_lookouts(g,0)
+		var home_count=Settlement.standing_lookouts(g,g.me)
 		extra.append("Home lookouts   %d/%d"%[home_count,Settlement.LOOKOUT_LIMIT])
 		if g.village:
 			var slots=0
 			for i in g.gates.size():
-				if g.gates[i].own==1 and !g.village.gate_post(i):slots+=1
+				if g.tribes.holds(g.me,g.gates[i]) and !g.village.gate_post(i):slots+=1
 			extra.append("Held gates with room for an outpost   %d"%slots)
 	if !g.testing and locked=="":
 		if carpenter:extra.append(str(int(item.duration))+"s work plus travel")
 		if project:
-			var solo=ceili(item.duration/g.village.build_rate(1))
-			var pair=ceili(item.duration/(2.*g.village.build_rate(2)))
+			var solo=ceili(item.duration/(pace*g.village.build_rate(1)))
+			var pair=ceili(item.duration/(2.*pace*g.village.build_rate(2)))
 			extra.append_array(wrap_words(bold,"1 builder %ds  •  2 builders about %ds"%[solo,pair],14,limit))
 		if item.kind=="train":
 			extra.append_array(wrap_words(bold,queue_help(id,why==""),14,limit))
-		if g.tide and !campaign.mission and item.get("wood",0)>0 and why=="":
-			var left=g.village.wood[0]-item.wood
+		if g.tide and !g.shared and !campaign.mission and item.get("wood",0)>0 and why=="":
+			var left=g.village.wood[g.me]-item.wood
 			if left<=g.tide.PRICE:
 				var gate=g.gates[g.tide.mark].name
 				extra.append_array(wrap_words(bold,"%d timber left. %s needs %d."%[left,gate,g.tide.PRICE],14,limit))

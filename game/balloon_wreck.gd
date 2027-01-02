@@ -93,14 +93,15 @@ func _pattern(sheet:MeshInstance3D,scale0:Vector3):
 	source.set_meta(META,pattern)
 	return pattern
 
-func _fabric(g,pattern,texture,red):
+func _fabric(g,pattern,texture,side=0):
 	var mat=ShaderMaterial.new()
 	mat.shader=WRECK
 	mat.set_shader_parameter("map",texture)
 	mat.set_shader_parameter("field",g.world.tex)
 	mat.set_shader_parameter("cuts",pattern.pivots)
 	mat.set_shader_parameter("fit",pattern.shape)
-	mat.set_shader_parameter("red",red)
+	mat.set_shader_parameter("red",side==1)
+	if side>1:mat.set_shader_parameter("banner",g.tribes.BANNER[side])
 	return mat
 
 # The title may be a short game, with no Fleet yet. Its climate balloon
@@ -112,7 +113,7 @@ func prime(g,stack):
 	if pattern:
 		var m=MeshInstance3D.new()
 		m.mesh=pattern.mesh
-		var shader=_fabric(g,pattern,sheet.get_active_material(0).albedo_texture,false)
+		var shader=_fabric(g,pattern,sheet.get_active_material(0).albedo_texture)
 		var frames=PackedVector4Array()
 		for i in PIECES:
 			var c=pattern.pivots[i]
@@ -230,7 +231,7 @@ func _build(g,b,node):
 	var sheet=shell.get_child(0)
 	var pattern=_pattern(sheet,shell.scale)
 	if !pattern:return null
-	var mat=_fabric(g,pattern,sheet.material_override.get_shader_parameter("map"),b.team==1)
+	var mat=_fabric(g,pattern,sheet.material_override.get_shader_parameter("map"),b.team)
 	var torn=MeshInstance3D.new()
 	torn.mesh=pattern.mesh
 	torn.material_override=mat

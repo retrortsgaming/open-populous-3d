@@ -71,6 +71,7 @@ func setup(world):
 				seats.append([p,rng.randf_range(.17,.40)*(1.12 if near>2 else .92),rng.randf()*TAU,rng.randf()])
 	# An even thinning keeps the budget without emptying one coast.
 	var keep=minf(1.,float(LIMIT)/maxf(1.,seats.size()))
+	if !w.match_map.is_empty():keep*=w.match_map.country.brush
 	for s in seats:
 		if rng.randf()>keep or !clear_ground(s[0],true):continue
 		var item={"p":s[0],"size":s[1],"spin":s[2],"shade":s[3]}
@@ -80,6 +81,7 @@ func setup(world):
 		cells[key].append(item)
 	var mat=paint(2,SHRUB)
 	w.plant_mats["undergrowth"]=mat
+	if !w.match_map.is_empty():mat.set_shader_parameter("turning",minf(.0,w.match_map.country.get("turning",.0)))
 	for key in cells:
 		var mm=MultiMesh.new()
 		mm.transform_format=MultiMesh.TRANSFORM_3D
@@ -110,7 +112,7 @@ func clear_ground(p:Vector2,first=false)->bool:
 	for pair in w.occupied:
 		if p.distance_squared_to(pair[0])<pow(pair[1]+.62,2.):return false
 	if !first:return true
-	if minf(p.distance_to(w.BASE),p.distance_to(w.RED))<5.2 or p.distance_to(w.VENT)<4.:return false
+	if w.homes.any(func(home):return p.distance_to(home)<5.2) or p.distance_to(w.VENT)<4.:return false
 	for gate in w.GATES:
 		if p.distance_to(gate)<3.4:return false
 	for i in 2:
@@ -120,21 +122,36 @@ func clear_ground(p:Vector2,first=false)->bool:
 	# Trodden ways stay open.
 	var sites=w.sea_mat.get_shader_parameter("sites")
 	var n=w.sea_mat.get_shader_parameter("site_count")
+	var yards=w.sea_mat.get_shader_parameter("yards") if !w.match_map.is_empty() else null
 	if sites!=null and n!=null:
 		for i in mini(n,sites.size()):
 			var a:Vector2=sites[i]
 			var home=w.BASE+Vector2(2.,1.15) if a.x<0. else w.RED+Vector2(-2.,1.5)
+			if yards!=null:home=yards[i]
 			if p.distance_to(Geometry2D.get_closest_point_to_segment(p,a,home))<1.1:return false
 	return w.stage_index<0 or !w.Maps.clear_plot(w.profile,p,true)
 
 func seat(item):
-	if item.has("staged"):return
+	if item.has("staged") or item.has("sinks"):return
 	item.mm.set_instance_transform(item.id,pose_of(item))
 
 func pose_of(item)->Transform3D:
-	var size=maxf(.001,item.size*item.get("trim",1.)) if clear_ground(item.p) else .001
+	var size=maxf(.001,item.size*item.get("trim",1.)) if !item.get("gone",false) and clear_ground(item.p) else .001
 	var axes=w.frame(item.p)
 	return Transform3D(axes.rotated(axes.y,item.spin).scaled(Vector3.ONE*size),w.up(item.p)*(w.R+w.altitude(item.p)+.40*size-.03))
+
+# Flatten Land takes the bushes of its ring for good.
+func clear_ring(p:Vector2,r:float):
+	for item in brush:
+		if item.get("gone",false) or item.p.distance_squared_to(p)>r*r:continue
+		var from=pose_of(item)
+		item.gone=true
+		w.sink(item,from,.05+.3*item.p.distance_to(p)/r)
+# After a save was loaded: the bushes as its clearings say.
+func reclear():
+	for item in brush:
+		item.gone=!w.clearings.is_empty() and w.bare(item.p)
+		seat(item)
 
 func disturb(p:Vector2,reach:float):
 	if brush.is_empty():return

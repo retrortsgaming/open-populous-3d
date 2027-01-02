@@ -8,6 +8,8 @@ extends RefCounted
 #   fall   the water comes back in, then the tide records the result.
 const COST=110
 const TIDE=8
+# The strip above counts the first tide as 1, so this is the number to say.
+const FROM=TIDE+1
 const CALL=100
 const LIFT=150
 const LIMIT=6000
@@ -31,15 +33,17 @@ func _init(game,owner_ref):
 	o=owner_ref
 
 func why():
-	if !g.expedition:return "Slack Water belongs to The Long Tide."
-	if !o.vigils.knows("slack"):return "An old song. A Song House can teach it."
-	if used[0]:return "The sea holds still only once."
-	if on:return "The water is already standing."
-	if g.tide and g.tide.turns<TIDE:return "The sea will not listen before tide %d."%TIDE
+	if !g.expedition:return "This spell only works in The Long Tide."
+	if !o.vigils.knows("slack"):return "First capture the Song House with your Navigator."
+	if used[0]:return "You already used it. Once per match."
+	if on:return "The Final Battle is already on."
+	if early():return "You can cast it from tide %d."%FROM
 	return ""
 
+func early()->bool:return g.tide!=null and g.tide.turns<TIDE
+
 func fighter(u):
-	return u.hp>.0 and !u.ship and !u.transport and !u.garrison and !u.reserved_watch and !u.get("mustered",false) and u.role in ["guardian","slinger","mender"] and !u.ragdoll and u.air<=.0 and u.debark<=.0 and u.drown<=.0 and !u.home_phase
+	return u.hp>.0 and !u.ship and !u.transport and !u.garrison and !u.reserved_watch and !u.get("mustered",false) and u.role in ["guardian","slinger","mender","mage"] and !u.ragdoll and u.air<=.0 and u.debark<=.0 and u.drown<=.0 and !u.home_phase
 
 # The ground both sides can reach with the most room on it.
 func ground():
@@ -81,7 +85,7 @@ func begin(side):
 	g.climate.flash=.35
 	g.mixbus.spot("tide",p,.8,1.)
 	g.mixbus.hero("rift",p,.55)
-	g.inform("The sea is standing still." if !side else "The rival Navigator has stopped the sea.",4.)
+	g.inform(("Final Battle!" if !side else "Enemies cast Final Battle!")+" Up to %d fighters from each army go to one place."%EACH,4.)
 	if !g.casting==null:g.casting.clear(false)
 	if g.armed!="":g.cancel_target()
 	return true
@@ -193,7 +197,7 @@ func step(dt):
 				tally()
 				g.mixbus.spot("capture",s.p,.8,.4)
 				g.shake.hit("quake",s.p,.8)
-				g.inform("Last side standing.",3.)
+				g.inform("Fight! The last side standing wins the match.",3.)
 				if !s.side:g.mixbus.tutor("slackbegin")
 		"duel":
 			var life=tally()
@@ -206,7 +210,7 @@ func step(dt):
 				s.at=g.tick_count
 				g.mixbus.hero("tsunami",s.p,.7,.2)
 				g.shake.hit("tsunami",s.p,.9)
-				g.inform("The water is coming back." ,3.)
+				g.inform("You won the Final Battle!" if !s.won else "You lost the Final Battle.",3.)
 				if !s.won:g.mixbus.tutor("slackover")
 				return
 			if g.tick_count>=s.next:
@@ -216,7 +220,7 @@ func step(dt):
 			if age>=FALL:
 				on=false
 				var p=s.p
-				g.tide.victory(s.won,p,"Slack Water.   The last duel is won." if !s.won else "Slack Water.   The last duel is lost.")
+				g.tide.victory(s.won,p,"You won the Final Battle." if !s.won else "You lost the Final Battle.")
 
 # Nobody waits at the edge. A fighter with nothing to do walks to the
 # nearest enemy, and nobody leaves the ring.

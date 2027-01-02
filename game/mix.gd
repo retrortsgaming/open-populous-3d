@@ -8,16 +8,26 @@ var s45=preload("res://sound45.gd").new() # build 45 takes, beds, crowd and spel
 func gate_state(p,before,after,people,foes):
 	islands.gate_state(self,p,before,after,people,foes)
 
+# In a match with other people: is this about somebody else's tribe? Then no
+# words, no clicks and no fanfares here. What happens in the world is heard as
+# always.
+func deaf()->bool:
+	var g=get_parent()
+	return g!=null and (g.get("hush")==true or g.get("shared")==true and g.row!=g.me)
+
 func welcome(p,role,total=1):
+	if deaf():return false
 	# Not in the first breaths after a scene.
 	var c=get_parent().get("cinema") if get_parent() else null
 	if c and get_parent().elapsed-c.closed_at<5.:return false
 	return islands.notice(self,"camp" if role=="camp" else "arrival",p,total)
 
 func notice(kind,p):
+	if deaf():return false
 	return islands.notice(self,kind,p)
 
 func pick(kind,unit_count=1,speak=false):
+	if deaf():return false
 	return islands.pick(self,kind,unit_count,speak)
 
 const INTERACTIONS=preload("res://sound/interactions.tres")
@@ -204,6 +214,7 @@ func finish_tone():
 	answer_until=-1.
 	return islands.victory(self)
 
+# Birds call only while some of them are in the picture (flightlife.gd, net/shared_flights.gd).
 func bird_pass(p,coastal,token):
 	var g=get_parent()
 	if clock<next_bird or !g.visible_at(p) or g.distance_gain(p)<.29:return false
@@ -254,9 +265,10 @@ const SPEECH_GAP={
 	"watch":18.,"returning":18.,"fall":9.,"aboard":9.,"landed":12.,"sail":10.,"risevoice":34.,
 	"bank":12.,"rival":12.,"rush":29.
 }
-const FIELDS=["ready","move","jobs","aboard","landed","sail","rush"]
+const MageVoice=preload("res://mage_sound.gd")
+const FIELDS=["ready","move","jobs","aboard","landed","sail","rush","mage_select","mage_go","mage_attack"]
 const MARKERS=["opening","longintro","victory","defeat","longwon","longlost"]
-const EVENTS=["danger","fall","lost","both","bank","rival","watch","returning"]
+const EVENTS=["danger","fall","lost","both","bank","rival","watch","returning","mage_fallen"]
 const JOBS=["guardian","hand","mender","archer","camp"]
 var talk_rng=RandomNumberGenerator.new()
 var bags={}
@@ -389,6 +401,7 @@ func pool_setup():
 			if ResourceLoader.exists("res://sound/"+file+".ogg"):list.append(file)
 		if !list.is_empty():pools[key]=list
 		elif SPY_SPARE.has(key):pools[key]=pools[SPY_SPARE[key]].duplicate()
+	MageVoice.register(self)
 	make_players()
 	for key in pools:
 		for v in pools[key]:get_clip(v)
@@ -865,7 +878,6 @@ func weather(g):
 			var pulse=smoothstep(-.41,.7,sin(.73*t)+.42*sin(1.71*t))
 			breeze=gust*open_sky*(1.-smoothstep(.12,.81,canopy))*pulse
 			leaf_motion=gust*open_sky*canopy*(1.-wet)*(.3+.7*pulse)
-		if clock>=next_bird+3.1 and g.state=="play":wildlife(g)
 		# A low pressure wash belongs to the pool. Actual bubbles are
 		# fired separately by the visible jets, including eruption lanes.
 		if g.state=="play" and !g.front and g.distance<43.:
@@ -1507,7 +1519,7 @@ func lesson_blocked():
 	return lesson_id!="" or clock<lesson_hold
 
 func tutor(id):
-	if scene_hold:return false
+	if scene_hold or deaf():return false
 	var ending=get_parent().state=="won" and str(id).begins_with("won")
 	if muted or vol<=.001 or talk<=.001 or !lesson_player:return false
 	if !ending:
@@ -1602,7 +1614,7 @@ func step_lessons(g,dt,quiet):
 		if g.state in ["won","lost"]:say(marker,true)
 
 func say(n,force=false):
-	if scene_hold:return false
+	if scene_hold or deaf():return false
 	if n in ["ready","move","climb","rush"]:
 		var g=get_parent()
 		if g.leader and g.chosen.size()==1 and g.chosen[0]==g.leader:return false
@@ -1611,6 +1623,8 @@ func say(n,force=false):
 			end_tutor()
 			lesson_result=n
 		return false
+	if MageVoice.ELSE.has(n) and MageVoice.alone(get_parent()):n=MageVoice.ELSE[n]
+	if n in MageVoice.VOICES and pools.get(n,[]).is_empty():return false
 	var excluded=""
 	if n=="touchdown":
 		n="landed"
@@ -1633,7 +1647,7 @@ func say(n,force=false):
 	if talk<=.001 or muted or vol<=.001:return false
 	if !marker:
 		if n not in EVENTS and CHANTS.has(get_parent().armed):return false
-		if clock<recent.get("spoken_"+n,-500.)+SPEECH_GAP.get(n,9.):return false
+		if clock<recent.get("spoken_"+n,-500.)+SPEECH_GAP.get(n,MageVoice.GAP.get(n,9.)):return false
 		if n in EVENTS and clock<recent.get("event",-500.)+4.4:return false
 		var gap=clock-recent.get("voice",-500.)
 		if voice.playing or calls.playing or waiting_call!="" or gap<(1.26 if force else 2.92):
@@ -1708,6 +1722,7 @@ func clear_cast():
 	cast_handoff=.0
 
 func hush_chant():
+	if deaf():return
 	# A cancelled windup cannot fire a delayed voice on the next step.
 	waiting_call=""
 	last_call_request=-100.
@@ -1730,7 +1745,7 @@ func hush_chant():
 	cast_fade_time=.084
 
 func chant_now(id,variant,seek=.0):
-	if scene_hold:return false
+	if scene_hold or deaf():return false
 	# Gameplay chooses a deterministic clip, including when audio is muted.
 	# This path cannot queue, pay for a spell, or select a different line.
 	var key=Chants.clip(id,variant)
@@ -1895,7 +1910,7 @@ func foot_down(u):
 	var g=get_parent()
 	var distance=g.distance_gain(u.p)
 	if distance<.12:return
-	var level=.176*(.23+.77*altitude_gain)*(1. if u.team==0 else .7)
+	var level=.176*(.23+.77*altitude_gain)*(1. if u.team==g.me else .7)
 	# Continuous columns keep their heel rhythm a little further back.
 	if series.has("walk") and series.walk.size()>=4 and clock-series.walk[-4]<2.46:
 		level*=.64+.16*sin(.707*clock+agent*2.091)
@@ -1906,6 +1921,7 @@ func foot_down(u):
 	spot(sound,u.p,level,.287,agent)
 
 func order_attack(group_size):
+	if MageVoice.alone(get_parent()):return say(MageVoice.sent(get_parent()))
 	if group_size>=3 and clock>=last_charge+29. and say("rush"):
 		last_charge=clock
 		return true
@@ -1942,12 +1958,12 @@ func battle(u,p):
 	s45.blow(self,g,u,p)
 	if g.distance_gain(p)<.14:return
 	age_battle=clock
-	if !u.team and answer_until>=clock:
+	if u.team==g.me and answer_until>=clock:
 		answer_source=u.id
 		answer_point=p
 	elif clock>=next_charge_check and answer_until<.0:
 		next_charge_check=clock+.38
-		var can_ack=!u.team and clock>=last_charge+29.
+		var can_ack=u.team==g.me and clock>=last_charge+29.
 		if (can_ack or clock>=next_fray) and in_company(g,u.team,p):
 			if can_ack and say("rush"):
 				last_charge=clock
@@ -2050,6 +2066,7 @@ func arrow_hit(p,id,material,level=.341):
 func hero(n,p,gain=.7,delay=.14):
 	# A command still needs audible confirmation at the edge of the map.
 	# Distant reverberation sits near centre. Close strikes take their bearing.
+	if deaf():return spot(n,p,gain,delay)
 	var g=get_parent()
 	s45.release(self,n,p)
 	var proximity=g.distance_gain(p)*focus_gain
@@ -2126,6 +2143,7 @@ func field_accepts(times,family,n,take,proximity,since):
 
 func fx(n,gain=.7,delay=.14,range_factor=1.0,pan=0.,source=0,player_spell=false,timbre=""):
 	if scene_hold:return false
+	if n in ["click","clickb","miss","error","hut"] and deaf():return false
 	# The hit particle and damage response can also request a broad
 	# contact. Keep those responses, but play the shaft itself only once.
 	if n=="hit" and shaft_contact:return denied(n,"material",source,range_factor,pan)

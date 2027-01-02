@@ -451,8 +451,8 @@ static func sign_at(g,p)->Array:
 	elif !row.holder:return [NAME,"Your people hold these prisoners."]
 	return [NAME,HELP]
 const NAME="Prison"
-const HELP="Rivals hold prisoners here. Drive the guards away, then keep\nthree people at the gate for eight seconds, and they join you."
-const ROCK="Rivals hold prisoners here, and its stakes are set in rock. Keep three\npeople at the gate for %d seconds, or split it with an Earthquake."
+const HELP="Free the prisoners and they join you. Beat the guards,\nthen keep 3 people at the gate for 8 seconds."
+const ROCK="Free the prisoners and they join you. Beat the guards, then keep\n3 people at the gate for %d seconds, or cast Earthquake on it."
 
 # --- nobody through the stakes ------------------------------------------------------
 

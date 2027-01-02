@@ -13,8 +13,9 @@ var routing=false
 var eligible_recruits=0
 var recruiting=[]
 var leave_out=false
-const COMPANY=["navigator","guardian","slinger","mender","hand","turncoat"]
-const PLURAL={"navigator":"Navigator","guardian":"Guardians","slinger":"Archers","mender":"Priests","hand":"Builders","turncoat":"Spies"}
+const GateView=preload("res://net/gate_view.gd")
+const COMPANY=["navigator","mage","guardian","slinger","mender","hand","turncoat","airship","skiff"]
+const PLURAL={"navigator":"Navigator","guardian":"Guardians","slinger":"Archers","mender":"Priests","hand":"Builders","turncoat":"Spies","airship":"Balloons","skiff":"Skiffs","mage":"Mage"}
 
 # A key press may arrive between a selection change and the next draw.
 # Only allow selling the same project shown by the Cancel control.
@@ -23,7 +24,7 @@ func can_cancel_site():
 	if !h.visible or g.photo or g.armed!="" or g.state!="play":return false
 	if g.basin.active_view() or h.hint!="" or !h.button_at("cancel_site").has_area():return false
 	var site=g.village.registry.get(visible_project)
-	return site!=null and !site.team and site.state in ["building","upgrading"]
+	return site!=null and site.team==g.me and site.state in ["building","upgrading"]
 func _init(hud):
 	h=hud
 	g=h.game
@@ -37,63 +38,135 @@ func to_chart(p,shift,ctrl,alt,camp=null):
 	# Recorded clicks carry their own modifiers. Direct HUD calls can
 	# omit them and fall back to the current keyboard state.
 	if g.village and !g.chosen.is_empty():g.village.selected=0
-	var forced=Input.is_key_pressed(KEY_SHIFT) if shift==null else shift
-	var queue=Input.is_key_pressed(KEY_CTRL) if ctrl==null else ctrl
+	# The same as on the ground: Shift adds a point, Alt patrols, Ctrl only walks.
 	var loop=Input.is_key_pressed(KEY_ALT) if alt==null else alt
+	var queue=!loop and (Input.is_key_pressed(KEY_SHIFT) if shift==null else shift)
+	var forced=!loop and !queue and (Input.is_key_pressed(KEY_CTRL) if ctrl==null else ctrl)
+	var anybody=!g.chosen.is_empty() or g.fleet and g.fleet.current
 	if camp and !g.chosen.is_empty() and !forced and !queue and !loop and !h.discovery.full():
 		g.send_to_settler(camp.p)
-	elif !g.chosen.is_empty() and !forced and g.get("waypoints") and (queue or loop):
-		g.waypoints.command(p,loop)
+	elif anybody and queue:
+		var act=g.act_at(p)
+		g.waypoints.command(p,false,act[0],act[1])
+	elif !g.chosen.is_empty() and loop:g.waypoints.command(p,true)
 	else:g.send(p,forced)
 func routes():
 	preview.clear()
 	routing=false
-	if g.state!="play" or !g.get("waypoints") or g.chosen.is_empty() or g.armed!="" or g.drag!=null:return
-	if Input.is_key_pressed(KEY_SHIFT):return
+	if g.state!="play" or !g.get("waypoints") or g.armed!="" or g.drag!=null:return
+	var craft=g.fleet.picked() if g.fleet else []
+	if g.chosen.is_empty() and craft.is_empty():return
 	patrol=Input.is_key_pressed(KEY_ALT)
-	routing=patrol or Input.is_key_pressed(KEY_CTRL)
-	# Also show a brief preview after accepted orders. The modifier
-	# simply keeps the path visible when choosing the next stop.
-	if !routing and g.marking<=.0:return
+	routing=patrol or Input.is_key_pressed(KEY_SHIFT)
+	group_tags(craft)
+	# Everybody selected with points before him shows them, until he has been there.
 	var groups=[]
 	var tagged=[]
 	for u in g.chosen:
 		if u.ship or u.hp<=0.:continue
+		var plan=u.get("chain",{})
+		if plan.is_empty():continue
 		var points=g.waypoints.points(u)
 		if points.is_empty():continue
-		var merged=false
-		for group in groups:
-			if group.size()!=points.size():continue
-			if group[0].distance_squared_to(points[0])<17. and group[-1].distance_squared_to(points[-1])<17.:
-				merged=true
-				break
-		if merged:continue
-		groups.append(points)
-		var plan=u.get("chain",{})
-		var cyc=plan.get("loop",false)
-		var c=h.HONEY if cyc else h.JADE
-		preview.append([u.p,points,c])
-		# Number the planned stops. They are destinations, never a promise
-		# of a straight path over an inlet. Map lines are a dotted preview.
-		if g.distance<55.:
-			var stops=plan.marks if cyc else points
-			for i in stops.size():
-				var p=stops[i]
-				var spot=g.world.spot(p,.28)
-				if !g.visible_at(p) or !g.cam.is_position_in_frustum(spot):continue
-				var pos=g.cam.unproject_position(spot).round()
-				if !Rect2(Vector2(241,80),h.size-Vector2(257,162)).has_point(pos):continue
-				var crowded=false
-				for other in tagged:
-					if pos.distance_squared_to(other)<608.:
-						crowded=true
-						break
-				if crowded:continue
-				tagged.append(pos)
-				h.brush.draw_circle(pos,10.,Color(h.SHADE,.86),true,-1,true)
-				h.brush.draw_arc(pos,10.,0.,TAU,25,c,1.,true)
-				h.label(h.bold,str(i+1),pos.x,pos.y+5,13,c,1)
+		var acts=plan.get("acts",[]).slice(maxi(0,plan.index))
+		for i in mini(points.size(),acts.size()):
+			if acts[i][0] in g.waypoints.FOES:
+				var foe=g.combat.resolve(acts[i][0],acts[i][1])
+				if foe!=null:points[i]=foe.p
+		_lay(u.p,points,plan.marks if plan.loop else points,acts,plan.loop,groups,tagged)
 		if groups.size()>=4:break
+	# The same for craft: of those that go the same way one shows it, the one that is
+	# sent to the point itself. Every line more would only cover the picture.
+	var ways={}
+	for c in craft:
+		if !c.has("legs"):continue
+		var last=c.legs[-1]
+		var key=[c.air,c.legs.size(),last[1],last[2]]
+		if !ways.has(key):ways[key]=[]
+		ways[key].append(c)
+	for key in ways:
+		var crew=ways[key]
+		var middle=Vector2.ZERO
+		for c in crew:middle+=c.legs[-1][0]/crew.size()
+		var c=crew[0]
+		for o in crew:if o.legs[-1][0].distance_squared_to(middle)<c.legs[-1][0].distance_squared_to(middle):c=o
+		var points=g.fleet.points(c)
+		var acts=c.legs.map(func(leg):return [leg[1],leg[2]])
+		while acts.size()<points.size():acts.push_front(["tower" if c.get("mark") is Array else "",0])
+		_lay(c.p,points,points,acts,false,groups,tagged)
+
+# One thin dotted line over the ground with a small number at every point. Those who
+# go the same way share it.
+const DOTS=15.
+func _lay(from,points,stops,acts,loop,groups,tagged):
+	for group in groups:
+		if group.size()==points.size() and group[0].distance_squared_to(points[0])<17. and group[-1].distance_squared_to(points[-1])<17.:return
+	groups.append(points)
+	var c=h.HONEY if loop else h.JADE
+	preview.append([from,points,c])
+	if g.distance>=55.:return
+	var frame=Rect2(Vector2(241,80),h.size-Vector2(257,162))
+	var last=from
+	for p in points:
+		var far=last.distance_to(p)
+		var n=clampi(ceili(far*1.6),1,46)
+		var spare=.0
+		var old=null
+		for i in n+1:
+			var q=last.lerp(p,float(i)/n)
+			var at=g.world.up(q)*(g.world.R+maxf(.0,g.world.altitude(q))+.07)
+			if !g.visible_at(q) or g.cam.is_position_behind(at):
+				old=null
+				continue
+			var s=g.cam.unproject_position(at)
+			if old!=null and frame.has_point(s):
+				var long=old.distance_to(s)
+				while spare<long and long<900.:
+					var dot=old.lerp(s,spare/long)
+					h.brush.draw_circle(dot,2.1,Color(h.SHADE,.55),true,-1,true)
+					h.brush.draw_circle(dot,1.25,Color(c,.9),true,-1,true)
+					spare+=DOTS
+				spare-=long
+			old=s
+		last=p
+	# They are destinations, never a promise of a straight path over an inlet.
+	for i in stops.size():
+		var p=stops[i]
+		var spot=g.world.spot(p,.1)
+		if !g.visible_at(p) or !g.cam.is_position_in_frustum(spot):continue
+		var pos=g.cam.unproject_position(spot).round()
+		if !frame.has_point(pos) or tagged.any(func(other):return pos.distance_squared_to(other)<420.):continue
+		tagged.append(pos)
+		var tone=h.RED if !loop and i<acts.size() and acts[i][0] in g.waypoints.FOES else c
+		h.brush.draw_circle(pos,8.,Color(h.SHADE,.82),true,-1,true)
+		h.brush.draw_arc(pos,8.,0.,TAU,24,Color(tone,.9),1.,true)
+		h.label(h.bold,str(i+1),pos.x,pos.y+4,12,tone,1)
+
+# The number of a saved group, once beside its people and beside each of its craft.
+func group_tags(craft):
+	if g.distance>=55. or g.groups.is_empty() and (!g.fleet or g.fleet.teams.is_empty()):return
+	var numbers=g.group_numbers()
+	var sets={}
+	for u in g.chosen:
+		if numbers.u.has(u.id) and !u.ship and g.visible_at(u.p):
+			if !sets.has(numbers.u[u.id]):sets[numbers.u[u.id]]=[]
+			sets[numbers.u[u.id]].append(u.p)
+	for n in sets:
+		var middle=Vector2.ZERO
+		for p in sets[n]:middle+=p/sets[n].size()
+		var best=sets[n][0]
+		for p in sets[n]:if p.distance_squared_to(middle)<best.distance_squared_to(middle):best=p
+		_group_tag(g.world.spot(best,.02),n,Vector2(0,13))
+	for c in craft:
+		if numbers.c.has(c.id) and g.visible_at(c.p):_group_tag(g.world.up(c.p)*(g.world.R+c.alt),numbers.c[c.id],Vector2(0,16))
+
+func _group_tag(at,n,off):
+	if !g.cam.is_position_in_frustum(at):return
+	var pos=(g.cam.unproject_position(at)+off).round()
+	if !Rect2(Vector2(247,80),h.size-Vector2(263,170)).has_point(pos):return
+	h.brush.draw_rect(Rect2(pos-Vector2(7,8),Vector2(14,15)),Color(h.SHADE,.78))
+	h.label(h.bold,str(n),pos.x,pos.y+4,12,h.HONEY,1)
+
 func chart(pivot,scale0):
 	if preview.is_empty():return
 	var mask=h.mapbox.grow(-4)
@@ -123,7 +196,7 @@ func rally_hint():
 	if !producing():return ""
 	var site=g.rally.current()
 	var who="Guardians"
-	if site and g.village:who={"hall":"Archers and priests","dyehouse":"Spies"}.get(site.kind,"Guardians and builders")
+	if site and g.village:who={"hall":"Archers, priests and the Mage","dyehouse":"Spies"}.get(site.kind,"Guardians and builders")
 	return who+" will gather here. Right-click the ground or minimap to move the flag." if g.rally.has_point() else "Right-click the ground or minimap to set where new recruits gather."
 
 func rally_strip(x,top):
@@ -154,13 +227,14 @@ func rally_strip(x,top):
 	if damaged:h.side_button("builders",Rect2(xx,top+5,102,33),"Builders","K")
 
 func panel(x,y):
+	if h.fallen():return # an empty house takes no orders
 	if h.discovery.scouting():
 		h.discovery.scout_panel(x,y)
 		return
 	if producing():
 		rally_strip(x,y-118)
 		return
-	if !g.chosen.is_empty() and company(x,y-118):return
+	if (!g.chosen.is_empty() or g.fleet and g.fleet.current) and company(x,y-118):return
 	if !g.village:return
 	var c=g.fleet.selected() if g.fleet else null
 	var top=y-118
@@ -200,7 +274,7 @@ func panel(x,y):
 		post_panel(watch,x,top)
 		return
 	var s=g.village.registry.get(g.village.selected)
-	if !s or s.team or s.state=="ruin":return
+	if !s or s.team!=g.me or s.state=="ruin":return
 	var working=s.state in ["building","upgrading"]
 	if !working and !g.chosen.is_empty():return
 	var ready=s.kind=="lodge" and s.state=="ready" and s.level==1
@@ -233,7 +307,7 @@ func balloon_strip(c,x,top):
 	h.strip(r,.91)
 	h.label(h.bold,"Balloon",x-295,top+26,16,h.SHELL,0,74)
 	var crew=g.fleet.manifest(c)
-	if !c.waiting.is_empty():crew="%d of %d aboard"%[c.passengers.size(),c.passengers.size()+c.waiting.size()]
+	if !c.waiting.is_empty():crew=g.fleet.coming(c)
 	elif c.passengers.is_empty():crew=("Landed" if c.dock!=null else ("Flying" if c.phase=="moving" else "Hovering"))+", empty"
 	h.label(h.pen,crew,x-218,top+26,15,h.PALE,0,196)
 	var cell=Rect2(x-18,top+4,154,33)
@@ -248,29 +322,39 @@ func balloon_strip(c,x,top):
 func balloon_help(c):
 	var archers=!g.fleet.basket.crew(c).is_empty()
 	if c.phase=="boarding" and !c.waiting.is_empty():return "Boarding    /    Right-click where to fly. It leaves when they are in."
-	if c.passengers.is_empty():return "Empty balloon    /    Select people, then right-click it to board."
-	return "Right-click: fly there"+("    /    Right-click a rival: shoot from the air" if archers else "")+"    /    U: land and get out"
+	if c.passengers.is_empty():return "Empty balloon    /    Select people, then right-click it to board. Archers and the Mage shoot from it."
+	if !archers:return "Right-click: fly there    /    U: land and get out    /    No archer or Mage aboard, so it can't shoot"
+	return "Right-click: fly there    /    Right-click an enemy: attack    /    From the air they shoot farther and harder    /    U: land and get out"
 
 # Who is in this group? One chip for each kind of person, in the order of
 # the Train page. The chips also sort a mixed group without a new drag.
 func company(x,top):
 	if !preload("res://rules.gd").on("company"):return false
-	if g.fleet and g.fleet.selected():return false
+	var craft=g.fleet.picked() if g.fleet else []
+	if craft.size()==1 and g.chosen.is_empty():return false
 	if focused_post():return false
 	if g.village and g.village.selected:
 		var plan=g.village.registry.get(g.village.selected)
-		if plan and !plan.team and plan.state in ["building","upgrading"]:return false
+		if plan and plan.team==g.me and plan.state in ["building","upgrading"]:return false
 	var counts={}
 	for u in g.chosen:
 		if u.hp>.0:counts[u.role]=counts.get(u.role,0)+1
-	if counts.size()<2:return false
+	for c in craft:counts[c.kind]=counts.get(c.kind,0)+1
+	var mine=saved_numbers(craft)
+	if counts.size()<2 and craft.is_empty() and mine=="":return false
 	var kinds=COMPANY.filter(func(role):return counts.has(role))
 	const STEP=58.
-	var span=STEP*kinds.size()+10.
+	# In front the number of the group, at the end what a group of craft can do.
+	var head=h.width(h.bold,mine,15)+22. if mine!="" else .0
+	var tail=0. if craft.is_empty() else 102.
+	var span=head+STEP*kinds.size()+10.+tail
 	var r=Rect2(roundf(x-span*.5),top,span,41)
 	context=r
 	h.strip(r,.91)
 	var xx=r.position.x+5.
+	if head>.0:
+		h.label(h.bold,mine,xx+head*.5-2.,top+26,15,h.HONEY,1,head)
+		xx+=head
 	for role in kinds:
 		var id="only_"+role
 		var cell=Rect2(xx,top+4,STEP,33)
@@ -280,16 +364,50 @@ func company(x,top):
 		# The leader is drawn as dark ink for the gold rail. Lift it on slate.
 		h.rail.mark("hero" if role=="navigator" else role,Vector2(xx+18,top+20),27. if hot else 25.,Color(4.1,7.6,4.9) if role=="navigator" and !h.skinned else Color.WHITE)
 		h.label(h.bold,str(counts[role]),xx+36,top+26,16,h.HONEY if hot else h.PALE,0,21)
+		if role=="mage":mage_ring(Vector2(xx+18,top+20))
 		if role!=kinds[-1]:h.rect(xx+STEP-1,top+11,1,19,Color(h.BRASS,.36))
 		xx+=STEP
+	if tail>.0:h.side_button("unload",Rect2(xx+6.,top+4,94,33),"Land","U")
 	return true
+
+# "Group 2" when everybody selected belongs to saved groups, or the first few numbers.
+func saved_numbers(craft)->String:
+	if g.groups.is_empty() and (!g.fleet or g.fleet.teams.is_empty()):return ""
+	var numbers=g.group_numbers()
+	var seen={}
+	for u in g.chosen:if numbers.u.has(u.id):seen[numbers.u[u.id]]=true
+	for c in craft:if numbers.c.has(c.id):seen[numbers.c[c.id]]=true
+	if seen.is_empty():return ""
+	var list=seen.keys()
+	list.sort()
+	return ("Group " if list.size()==1 else "Groups ")+" ".join(list.slice(0,4).map(func(n):return str(n)))
+
+func group_help():
+	var craft=g.fleet.picked()
+	var bows=craft.any(func(c):return !g.fleet.basket.crew(c).is_empty())
+	var words="Right-click: go there together"
+	if bows:words+="    /    Right-click an enemy: shoot from aboard"
+	return words+"    /    Shift + right-click: one more point"+("    /    U: everyone gets out" if craft.any(func(c):return !c.passengers.is_empty()) else "")
+
+# A ring of fire closes round the Mage while he gathers the next ball. Closed: he can throw.
+func mage_ring(at,r=14.5):
+	var u=g.mage.alive(g.me)
+	if u==null:return
+	var full=g.mage.charge(u)
+	h.brush.draw_arc(at,r,.0,TAU,36,Color(h.SHADE,.72),3.6,true)
+	h.brush.draw_arc(at,r,-PI*.5,-PI*.5+TAU*maxf(.02,full),36,Color("ff8a2c") if full<1. else Color("ffd65a"),2.4,true)
+	if full>=1.:return
+	var tip=at+Vector2.from_angle(-PI*.5+TAU*full)*r
+	h.brush.draw_circle(tip,2.2,Color("fff0a8"))
 
 func sort_company(role,without=false):
 	if g.get("journal_hook"):g.trace_intent("company",null,role,without)
 	var group=g.chosen.filter(func(u):return (u.role==role)!=without)
-	if group.is_empty():return
+	var craft=g.fleet.picked().filter(func(c):return (c.kind==role)!=without).map(func(c):return c.id) if g.fleet else []
+	if group.is_empty() and craft.is_empty():return
 	g.chosen=group
-	g.mixbus.pick("group",group.size(),true)
+	if g.fleet:g.fleet.gather(craft)
+	g.mixbus.pick("group",group.size()+craft.size(),!group.is_empty())
 
 # Your own spies wear the other side's colours, so they always carry this
 # small hood. It fills with red as somebody grows suspicious.
@@ -319,6 +437,28 @@ func spy_mark(u,pos):
 		h.brush.draw_arc(centre,13.,.0,TAU,32,Color(h.SHADE,.75),4.,true)
 		h.brush.draw_arc(centre,13.,-PI*.5,-PI*.5+TAU*clampf(level,.02,1.),32,ring,2.3,true)
 
+# Your Mage wears a small flame in a ring while he is selected or his fire gathers. The ring
+# fills in the five seconds from one throw to the next.
+func mage_mark(lens,eye,half,rim,clip):
+	if g.distance>=54. or g.mage==null:return
+	var u=g.mage.alive(g.me)
+	if u==null or u.ship or u.drown>.0 or g.mage.charge(u)>=1. and u not in g.chosen:return
+	var root:Vector3=u.node.position
+	var up:Vector3=root.normalized()
+	if up.dot(eye)<=rim:return
+	root+=up*.86
+	var seen:Vector4=lens*Vector4(root.x,root.y,root.z,1.)
+	if seen.w<=.05 or absf(seen.x)>seen.w or absf(seen.y)>seen.w:return
+	var at:=Vector2((1.+seen.x/seen.w)*half.x,(1.-seen.y/seen.w)*half.y)-Vector2(0,15)
+	if !clip.has_point(at):return
+	var full=g.mage.charge(u)
+	var flame=PackedVector2Array([at+Vector2(.5,-7.5),at+Vector2(4.6,-.5),at+Vector2(3.9,4.),at+Vector2(.0,6.),at+Vector2(-3.9,4.),at+Vector2(-4.4,-.8),at+Vector2(-1.9,-3.)])
+	h.brush.draw_circle(at,10.4,Color(h.SHADE,.72))
+	h.brush.draw_colored_polygon(flame,Color("ffb03c") if full>=1. else Color("b4561f"))
+	h.brush.draw_circle(at+Vector2(.0,2.4),2.1,Color("fff0a8") if full>=1. else Color("e88a3a"))
+	h.brush.draw_arc(at,10.4,.0,TAU,32,Color(h.SHADE,.8),3.8,true)
+	h.brush.draw_arc(at,10.4,-PI*.5,-PI*.5+TAU*maxf(.02,full),32,Color("ff8a2c") if full<1. else Color("ffd65a"),2.2,true)
+
 func action(id):
 	if id.begins_with("only_"):
 		sort_company(id.substr(5),leave_out)
@@ -344,15 +484,18 @@ func action(id):
 		"withdraw_watch":
 			var t=focused_post()
 			if t and t.get("gunner",0):g.combat.watch.release(t)
+		"withdraw_one":
+			var t=focused_post()
+			if t and t.get("gunner",0):g.combat.watch.release(t,true)
 		"pick_archer":
 			var t=focused_post()
-			if t and !t.get("gunner",0):select_archer(t)
+			if t and g.combat.watch.crew.room(t)>0:select_archer(t)
 		"cancel_site":
 			if can_cancel_site():g.village.cancel_site()
 		"cancel_craft":g.fleet.raising.cancel()
 		"expand_site":
 			var s=g.village.registry.get(g.village.selected) if g.village else null
-			if s and !s.team and s.state=="ready":
+			if s and s.team==g.me and s.state=="ready":
 				g.arm("upgrade")
 				if g.armed=="upgrade":
 					g.invoke(s.p)
@@ -377,7 +520,7 @@ func bed_help():
 	if h.campaign.restriction("lodge")!="":return "Lodges open in mission 2"
 	if g.village and h.campaign.restriction("upgrade")=="":
 		for s in g.village.sites:
-			if s.team==0 and s.kind=="lodge" and s.state=="ready" and s.level==1:
+			if s.team==g.me and s.kind=="lodge" and s.state=="ready" and s.level==1:
 				return "Expand a lodge (Shift + 4)"
 	return "Build a lodge (Shift + 1)"
 func timber_hint():
@@ -387,8 +530,8 @@ func timber_hint():
 	var halted=0
 	for u in crew:
 		if !u.auto_work:halted+=1
-	var stock="%d timber"%g.village.wood[0]
-	if g.tide and !h.campaign.active():
+	var stock="%d timber"%g.village.wood[g.me]
+	if g.tide and !g.shared and !h.campaign.active():
 		var gate=g.gates[g.tide.mark].name
 		var reserve=g.village.reserve()
 		if reserve:
@@ -396,14 +539,15 @@ func timber_hint():
 			return stock+"    /    "+detail+("    /    K   Select builders" if count else "")
 		stock+="    /    Keep %d for %s gate"%[g.tide.PRICE,gate]
 	if count==0:
-		return stock+"    /    "+("No builder available right now" if g.village.hand_count[0] else "Alt + 2   Hire a builder")
-	if halted:return stock+"    /    %d stopped    /    K selects builders, Alt + 5 resumes work"%halted
+		return stock+"    /    "+("No builder available right now" if g.village.hand_count[g.me] else "Train a builder in Train")
+	if halted:return stock+"    /    %d stopped    /    K selects builders, Work crews in Train resumes work"%halted
 	return stock+"    /    Click or press K to select "+("one builder" if count==1 else "%d builders"%count)
 func site_hint():
 	if !visible_project or !g.village:return ""
 	var s=g.village.registry.get(visible_project)
 	if !s or s.builders:return ""
-	if !g.village.hand_count[0]:return "Alt + 2   Train a builder. Your first builder needs no spare bed."
+	if g.homelife and g.homelife.coming(s):return "A builder brings wood home first, then comes to this site."
+	if !g.village.hand_count[g.me]:return "Train a builder in Train. Your first builder needs no spare bed."
 	return "K   Select builders and right-click the site. Up to two can work together."
 # Use current positions and live routes. A stale goal survives a blocked path,
 # death, retreat or spell interruption and cannot justify a direction hint.
@@ -416,7 +560,7 @@ func twin_guide():
 	const ZONE=3.95*3.95
 	var heading=false
 	for u in g.chosen:
-		if u.team or u.hp<=.0 or u.ship or u.ragdoll or u.garrison or u.panic or u.home_phase or u.role=="echo" or u.air>.0 or u.debark>.0 or u.drown>.0:continue
+		if u.team!=g.me or u.hp<=.0 or u.ship or u.ragdoll or u.garrison or u.panic or u.home_phase or u.role=="echo" or u.air>.0 or u.debark>.0 or u.drown>.0:continue
 		if u.p.distance_squared_to(next.p)<ZONE:
 			if u.index>=u.route.size() or u.goal.distance_squared_to(next.p)<ZONE:return "Securing "+next.name+suffix
 			continue
@@ -449,7 +593,7 @@ func hint():
 			var next=delivery_hint(g.chosen[0])
 			if next!="":return next
 		if g.chosen[0].role=="hand" and g.chosen.all(func(u):return u.role=="hand"):
-			return "Right-click a tree, project or damaged building. Alt + 5 returns builders to automatic work."
+			return "Right-click a tree, project or damaged building. Work crews in Train returns builders to automatic work."
 	if g.village and g.covert and g.armed=="" and h.cursor.x>h.RAIL_WIDTH and !g.chosen.is_empty() and g.chosen.all(func(u):return u.role=="turncoat"):
 		if g.expiry<=0. and !routing:return g.covert.advice(g.chosen)
 	if h.population_box(g).has_point(h.cursor):
@@ -458,41 +602,46 @@ func hint():
 		var detail=str(g.player_count)+" in play"
 		if !g.training.is_empty():detail+="    /    %d in training"%g.training.size()
 		if g.respawn>0.:detail+="    /    1 returning"
-		detail+="    /    "+("1 free bed" if left==1 else "%d free beds"%left)
-		if left==0:detail+="    /    "+bed_help()
+		detail+="    /    "+(("room for %d more" if g.shared else "%d free beds")%left if left!=1 else ("room for 1 more" if g.shared else "1 free bed"))
+		if g.shared and g.tribes.now.edge:
+			var more=g.limit-g.village.beds[g.me]
+			detail+="    /    %d beds and room for %d more from %s"%[g.limit-more,more,g.tribes.Edge.gates(g.tribes.now.edge)]
+		if left==0:detail+="    /    "+bed_help()+(" or take a gate" if g.shared else "")
 		elif !g.expedition and !g.testing:
 			var next_guard=maxi(1,ceili(maxf(17.,36.-2.*g.completed_lodges())-g.regen))
 			detail+="    /    Free guardian in %ds if a bed stays open"%next_guard
 		return detail
 	if routing:
 		if g.expiry>0. and g.expiry<=2.6:return g.notice
-		return "Alt + right-click   Patrol out and back     /     Backspace   Stop" if patrol else "Ctrl + right-click   Queue up to eight stops     /     Alt + right-click   Patrol"
+		return "Alt + right-click   Patrol out and back     /     Backspace   Stop" if patrol else "Shift + right-click   Adds a point to the route, up to 12     /     Alt + right-click   Patrol"
 	for pair in h.buttons:
 		if !h.hit(pair[0],pair[1],h.cursor):continue
 		if pair[0].begins_with("only_"):
 			var who=PLURAL.get(pair[0].substr(5),"")
 			return "Click to select only %s     /     Shift + click to leave them out"%(who if who=="Navigator" else who.to_lower())
+		if pair[0] in ["hero","all","builders"] and h.fallen():return g.tribes.BEATEN
 		match pair[0]:
 			"unlock_all":
 				if g.get("free_play"):return "Turn off Unlock all. Test tools stay active."
 				return "Bypass research, protect the hearth and keep resources full." if g.expedition else "Open every village card, protect the hearth and keep your resources full."
-			"train_rally":return "Open Train. The hearth trains guardians and builders. Halls train archers and priests. Dye houses train spies." if g.expedition else "Open Village to train a guardian."
+			"train_rally":return "Open Train. The hearth trains guardians and builders. Halls train archers, priests and the Mage. Dye houses train spies." if g.expedition else "Open Village to train a guardian."
 			"clear_rally":return "Remove this flag. New recruits will stay at the building."
 			"watch_scout":return "T   Follow the battle scout or release the camera."
 			"leave_scout":return "Esc   Deselect the battle scout. Backspace stops it in place."
 			"views":return "Hide the map controls." if h.rail.opened else "Find a gate, watch Oracle Basin or visit the scout."
 			"magic":
-				if g.page_index in h.rail.MAGIC:return "Powers   1 to 9     /     Rites   Ctrl + number     /     Omens   Ctrl + Shift + number     /     F2   Cycle pages"
+				if g.page_index in h.rail.MAGIC:return "Powers, Rites, Omens     /     Alt + number uses that number on the open page     /     F2   Cycle pages"
 				var hint0=" Find Upwell under Powers." if h.campaign.restriction("upwell")=="" else ""
 				return "Return to "+h.A.LABELS[h.rail.magic_page()]+"."+hint0+" F2 cycles all pages."
 			"guide":return "?   Pause and open the field guide."
+			"pause" when g.shared:return h.stamp(g.elapsed)+"    /    P   Open the menu. The match goes on."
 			"pause":return h.stamp(g.elapsed)+"    /    P   Pause the game. Change settings, save or return to the main menu."
 			"builders":return timber_hint() if pair[1].position.x<h.RAIL_WIDTH else "K   Select builders. Right-click a damaged building to repair it with timber."
 			"home":return "Space   Return to the hearth."
 			"hero":
 				if g.respawn>0.:return "Your navigator returns to the hearth in %ds."%ceili(g.respawn)
 				return "H   Select the navigator or find their craft."
-			"all":return "Drag over fighters, or click Army. "+("Builders keep working. " if g.expedition else "")+"Ctrl+A selects everyone on land."
+			"all":return "A frame picks fighters. "+("K picks builders. Shift adds everybody in the frame. " if g.expedition else "")+"Ctrl+A selects everyone on land."
 			"objective","objective_top","tide":
 				if h.campaign.mission:
 					var mission=h.campaign.mission
@@ -501,9 +650,10 @@ func hint():
 					var detail=mission.hint()
 					if detail=="":detail=mission.headline()
 					return "Click to find    /    %d of %d     %s"%[leg,total,detail]
+				if g.shared:return GateView.help(g)
 				if g.tide and g.tide.extra:return "Exact tie. The next point wins. Hold with two for the last 26 seconds and keep 12 timber."
 				if g.tide and g.tide.turns>=g.tide.LAST-4:
-					return "Tiebreaker   /   Time holding marked gates     You   %s      Rivals   %s"%[h.stamp(g.tide.bank[0]),h.stamp(g.tide.bank[1])]
+					return "Tiebreaker   /   Time holding marked gates     You   %s      Enemy   %s"%[h.stamp(g.tide.bank[0]),h.stamp(g.tide.bank[1])]
 				return "Y   Find the marked gate. Hold it with two people for the last 26s and keep 12 timber."
 			"expand_site":
 				var order=h.A.ACTIONS.upgrade
@@ -517,8 +667,9 @@ func hint():
 				if !site:return ""
 				var refund=g.village.salvage(site)
 				return "Cancel now to recover %d timber and %s light. The refund falls as work progresses."%[int(refund.x),g.village.refund_label(refund.y)]
-			"pick_archer":return "Select the nearest available archer, then right-click the lookout to post them."
-			"withdraw_watch":return "U   Return the archer to the ground. The lookout keeps its regular attack."
+			"pick_archer":return "Select the nearest available archer, then right-click the lookout. To send several, select up to four archers yourself."
+			"withdraw_watch":return "U   Everybody comes down. The lookout still shoots by itself."
+			"withdraw_one":return "Shift + U   One archer comes down. The others stay."
 			"cycle":return "O   Select and visit your next craft."
 			"unload":
 				var craft=g.fleet.selected() if g.fleet else null
@@ -528,22 +679,24 @@ func hint():
 			"map":
 				if producing():return "Right-click to set the rally point for "+g.rally.label()+". Left-click to look."
 				if h.discovery.map_hint!="":return h.discovery.map_hint
-				return "Left-click to look. Right-click to send your selection. Ivory dots mark free settlers." if g.get("omens") else "Left-click to look. Right-click to send your selection."
+				return "Left-click to look. Right-click to send your selection. Ivory dots mark free settlers." if g.get("omens") and !g.shared else "Left-click to look. Right-click to send your selection."
 			"sky":return "N   Change the weather."
+			"oracle","basin" when g.shared:return "The Oracle Basin is closed in this match."
 			"oracle":return "Oracle Basin    /    Click again or press Space to go home." if h.rail.at_oracle() else "G    /    Watch Oracle Basin."
 			"campfire":return "Set a campfire on dry ground. Your group gathers to guard it. Give them a new order to leave."
-			"basin":return "G   Watch Oracle Basin." if h.campaign.mission else "G   Watch Oracle Basin. Support blue with Skyfire, Firestorm or Miasma."
+			"basin":return "G   Watch Oracle Basin." if h.campaign.mission else "G   Watch Oracle Basin. Support blue with Skyfire, Firestorm or Poison Cloud."
 			"scout":return "J   Battle scout, a balloon with one archer. Right-click to fly or attack. It shoots reds in range by itself."
-			"west","east","crown","reach":
+			"west","east","crown","reach","south","north","middle","northeast","northwest","southeast","southwest":
 				for gate in g.gates:
 					if gate.name.to_lower()==pair[0]:
-						var state="Contested" if gate.fight else ("Yours" if gate.own>0 else ("Enemy" if gate.own<0 else "Neutral"))
-						return "%s gate     /     %s    %d%%     /     Click to visit"%[gate.name,state,roundi(absf(gate.v)*100)]
-			"deck0":return "1 to 9   Powers. Choose Upwell to raise a crossing." if h.campaign.restriction("upwell")=="" else "1 to 9   Powers. Upwell opens in mission 2."
-			"deck1":return "Ctrl + number   Rites"
+						var state="Contested" if gate.fight else g.tribes.holder(gate,"Neutral","Yours","Enemy")
+						if g.shared:state+="     /     "+g.tribes.Edge.rule()
+						return "%s gate     /     %s    %d%%     /     Click to visit"%[gate.name,state,roundi(absf(gate.v)*100)] if !g.shared else "%s gate     /     %s"%[gate.name,state]
+			"deck0":return "Powers. Choose Upwell to raise a crossing.    /    Alt + number uses the open page" if h.campaign.restriction("upwell")=="" else "Powers. Upwell opens in mission 2.    /    Alt + number uses the open page"
+			"deck1":return "Rites    /    Alt + number uses that number on the open page"
 			"deck2":return "Shift + number   Build" if g.expedition else "Shift + number   Village"+("    /    "+h.training_summary() if !g.training.is_empty() else "")
-			"deck3":return "Alt + number   Train"+("    /    "+h.training_summary() if !g.training.is_empty() else "")
-			"deck4":return "Ctrl + Shift + number   Omens"
+			"deck3":return "Train    /    Alt + number uses that number on the open page"+("    /    "+h.training_summary() if !g.training.is_empty() else "")
+			"deck4":return "Omens    /    Alt + number uses that number on the open page"
 	return ""
 
 # 4:3 and taller screens have room for a concise reference. On broad
@@ -552,7 +705,7 @@ func key_list(y,available):
 	var c=g.fleet.selected() if g.fleet else null
 	var rows=[
 		["Right-click","Attack move"],["Shift + click","Add a unit"],
-		["Ctrl + right","Queue"],["Alt + right","Patrol"],["Backspace","Stop"],
+		["Shift + right","Add a point"],["Alt + right","Patrol"],["Ctrl + 1-9","Save group"],["1 to 9","Call group"],["Alt + 1-9","Open page"],["Backspace","Stop"],
 		["B","Find crossing"],["Q / E","Turn"],["T","Follow"],
 		["Tab","Globe"],["F2","Cycle pages"],["Esc","Cancel"]]
 	var section="FIELD KEYS"
@@ -566,7 +719,7 @@ func key_list(y,available):
 	elif g.armed!="":
 		section="TARGETING"
 		rows=[["Left-click","Confirm"],["Right-click","Cancel"],["Esc","Cancel"],
-			["1 to 9","Powers"],["Ctrl + 1-8","Rites"],["Ctrl Shift","1-6 Omens"],["F2","Cycle pages"],["H","Navigator"]]
+			["Alt + 1-9","Open page"],["F2","Cycle pages"],["H","Navigator"]]
 	if h.campaign.mission and section=="FIELD KEYS":rows.push_front(["Y","Objective"])
 	var lines=mini(rows.size(),floori((available-45.)/26.))
 	if lines<=0:return
@@ -616,14 +769,14 @@ func recruits():
 	eligible_recruits=0
 	recruiting.clear()
 	if !g.get("omens"):return
-	# Match the spell's nearest-first rule, including held beds.
+	# Match the spell's nearest-first rule and the limit of 96 people.
 	if g.pointed!=null and h.cursor.x>=h.RAIL_WIDTH and g.reason(g.pointed,"kinship")=="":
-		var beds=g.omens.beds()
+		var places=g.omens.places()
 		var radius=h.A.ACTIONS.kinship.radius
 		for s in g.omens.by_distance(g.omens.settlers,g.pointed,radius):
 			if s.state!="free" or !g.world.passable(s.p):continue
 			eligible_recruits+=1
-			if recruiting.size()<beds:recruiting.append(s.id)
+			if recruiting.size()<places:recruiting.append(s.id)
 	var clip=Rect2(Vector2(241,63),h.size-Vector2(251,144))
 	var placed=[]
 	for settler in g.omens.settlers:
@@ -649,7 +802,7 @@ func recruits():
 func focused_post():
 	if !g.village or !g.combat or !g.combat.watch.has_method("selected"):return null
 	var t=g.combat.watch.selected()
-	if !t or t.team!=0 or t.hp<=.0 or !t.has("station"):return null
+	if !t or t.team!=g.me or t.hp<=.0 or !t.has("station"):return null
 	return t
 func select_archer(t):
 	var best=null
@@ -659,7 +812,7 @@ func select_archer(t):
 		return
 	var available_archer=false
 	for u in g.units:
-		if u.team or !g.combat.watch.eligible(u):continue
+		if u.team!=g.me or !g.combat.watch.eligible(u):continue
 		available_archer=true
 		var distance0=u.p.distance_squared_to(t.hatch_p)
 		if distance0<span or (distance0==span and best and u.id<best.id):
@@ -673,12 +826,12 @@ func select_archer(t):
 		if h.campaign.restriction("slinger")!="":
 			g.inform("Archers open in mission 3.",3.)
 			return
-		if !g.testing and !g.village.halls[0]:
+		if !g.testing and !g.village.halls[g.me]:
 			g.deck(2)
-			g.inform("No free archer. Build a hall with Shift + 2, then train with Alt + 3.",4.)
+			g.inform("No free archer. Build a hall with Shift + 2, then train one in Train.",4.)
 		else:
 			g.deck(3)
-			g.inform("No free archer. Train one with Alt + 3.",4.)
+			g.inform("No free archer. Train one here with Alt + 3.",4.)
 		return
 	g.combat.watch.focused=0
 	g.village.selected=0
@@ -692,40 +845,91 @@ func select_archer(t):
 	g.mixbus.pick("unit",1,true)
 	g.inform("Archer selected. Right-click the lookout to post them.",3.8)
 func post_panel(t,x,top):
-	var r=Rect2(x-286,top,572,43)
+	var crew=g.combat.watch.crew
+	var closed=h.campaign.restriction("slinger")!=""
+	# With people up there: how many of how many, and a button for one or for all.
+	var wide=330 if t.gunner else 286
+	var r=Rect2(x-wide,top,wide*2,43)
 	context=r
 	h.strip(r,.94)
-	var icon=Rect2(x-280,top+5,33,33)
-	h.relief(icon,false,t.station=="manned")
-	h.brush.draw_texture_rect(h.images.slinger if t.gunner else h.images.lookout,icon.grow(-2),false)
-	h.label(h.bold,"Outpost" if t.has("outpost") else "Lookout",x-237,top+24,16,h.SHELL,0,90)
-	h.meter(x-237,top+30,70,3,t.hp/t.max,h.COOL)
-	var text0={"approaching":"On the way","climbing":"Climbing","manned":"Archer on duty","descending":"Descending"}.get(t.station,"No archer")
+	var left=x-wide
+	var icon=Rect2(left+6,top+5,33,33)
 	var active=t.station=="manned"
-	var moving=t.station in ["climbing","descending"]
-	h.label(h.bold,text0,x-145,top+(24 if moving else 27),15,h.JADE if active else h.PALE,0,114)
-	if moving:h.meter(x-145,top+30,94,3,t.climb,h.HONEY)
-	h.label(h.pen,"%.1f range   /   %d damage"%[t.radius,t.volley_damage],x-18,top+27,15,h.JADE if active else h.SOFT,0,160)
-	var box=Rect2(x+151,top+5,129,33)
+	h.relief(icon,false,active)
+	h.brush.draw_texture_rect(h.images.slinger if t.gunner else h.images.lookout,icon.grow(-2),false)
+	h.label(h.bold,"Outpost" if t.has("outpost") else "Lookout",left+49,top+24,16,h.SHELL,0,72 if t.gunner else 90)
+	h.meter(left+49,top+30,66 if t.gunner else 70,3,t.hp/t.max,h.COOL)
+	var tone=h.JADE if active else h.PALE
+	if !t.gunner:
+		h.label(h.bold,"No archer",x-145,top+27,15,tone,0,114)
+		h.label(h.pen,"%.1f range   /   %d damage"%[t.radius,t.volley_damage],x-18,top+27,15,h.SOFT,0,160)
+		var box=Rect2(x+151,top+5,129,33)
+		if closed:h.label(h.pen,"From mission 3",box.get_center().x,top+27,15,h.SOFT,1,125)
+		else:h.side_button("pick_archer",box,"Select archer")
+		return
+	var row=crew.seats(t)
+	var up=row.filter(func(s):return s.station=="manned").size()
+	h.label(h.bold,"%d of %d archers"%[up,crew.ROOM],x-203,top+21,15,tone,0,112)
+	# One mark for each place: taken, on the way, free.
+	for j in crew.ROOM:
+		var slot=Vector2(x-197+j*15,top+31)
+		h.pip(slot,1.5,h.JADE if j<up else (h.HONEY if j<row.size() else h.SOFT))
+		if j>=row.size():h.pip(slot,.95,h.INK)
+	if row.size()==1 and !active:
+		h.label(h.pen,{"approaching":"On the way","climbing":"Climbing","descending":"Descending"}[t.station],x-76,top+(24 if t.station!="approaching" else 27),15,h.PALE,0,150)
+		if t.station!="approaching":h.meter(x-76,top+30,94,3,t.climb,h.HONEY)
+	else:h.label(h.pen,"%.1f range   /   %d damage"%[t.radius,t.volley_damage],x-76,top+27,15,h.JADE if active else h.SOFT,0,156)
 	if t.station=="descending":
-		h.ridge(box,false,false)
-		h.label(h.bold,"Returning",box.get_center().x,top+27,14,h.SOFT,1,118)
-	elif t.gunner:h.side_button("withdraw_watch",box,"Withdraw","U")
-	elif h.campaign.restriction("slinger")!="":h.label(h.pen,"From mission 3",box.get_center().x,top+27,15,h.SOFT,1,125)
-	else:h.side_button("pick_archer",box,"Select archer")
+		var still=Rect2(x+168,top+5,156,33)
+		h.ridge(still,false,false)
+		h.label(h.bold,"Returning",still.get_center().x,top+27,14,h.SOFT,1,118)
+		return
+	if crew.room(t)>0 and !closed:h.side_button("pick_archer",Rect2(x+84,top+5,72,33),"Add one")
+	if row.size()>1:
+		h.side_button("withdraw_one",Rect2(x+159,top+5,76,33),"One down")
+		h.side_button("withdraw_watch",Rect2(x+238,top+5,88,33),"All down","U")
+	else:h.side_button("withdraw_watch",Rect2(x+159,top+5,167,33),"Withdraw","U")
 func post_hint(t):
-	if t.station=="manned":return "The archer extends this post's range and damage. Press U to withdraw."
-	if t.station=="descending":return "The archer will join your army on reaching the ground."
-	if t.gunner:return "One archer is assigned here. Press U to recall them."
+	var crew=g.combat.watch.crew
+	if t.station=="descending":return "The archers will join your army on reaching the ground." if crew.count(t)>1 else "The archer will join your army on reaching the ground."
+	if t.gunner:
+		var free=crew.room(t)
+		var words=("Room for %d more: right-click it with archers. "%free if free else "Full. ") if h.campaign.restriction("slinger")=="" else ""
+		if crew.count(t)>1:return words+"U: all come down. Shift + U: one comes down."
+		return words+"Each archer adds his own shots. U: he comes down."
 	if h.campaign.restriction("slinger")!="":return "This post fires automatically. Archers open in mission 3."
-	return "Choose Select archer, then right-click this post. An archer extends its range and damage."
+	return "Holds up to 4 archers. Select them, then right-click this post. They shoot farther up there, each at his own target."
 func crew_mark(point,k=1.):
 	var crest=PackedVector2Array([point+Vector2(-4,2)*k,point+Vector2(0,-1.7)*k,point+Vector2(4,2)*k])
 	h.brush.draw_polyline(crest,h.SHADE,4.*k,true)
 	h.brush.draw_polyline(crest,h.SHELL,1.9*k,true)
+func ours_near(t)->bool:
+	return g.expedition and t.team==g.me and t.has("station") and g.distance<34. and h.campaign.restriction("slinger")==""
+# How many of its places are taken: only under the pointer or while an archer is
+# selected who could go up.
+func tells_places(t,aimed:bool)->bool:
+	return ours_near(t) and (aimed or g.chosen.any(func(u):return g.combat.watch.eligible(u)))
+var plates=[]   # what was drawn: [lookout, plate, words]
+func places_plate(t,point):
+	var crew=g.combat.watch.crew
+	var taken=crew.count(t)
+	var word="%d of %d archers"%[taken,crew.ROOM]
+	if !taken:word="Empty. "+word
+	elif taken>=crew.ROOM:word+=", full"
+	var span=h.width(h.strong,word,13)+16
+	# Always whole, right of the panel.
+	point.x=clampf(point.x,h.RAIL_WIDTH+8+span*.5,maxf(h.RAIL_WIDTH+8+span*.5,h.size.x-8-span*.5))
+	point.y=clampf(point.y,24.,maxf(24.,h.size.y-16.))
+	var plate=Rect2(point.x-span*.5,point.y-14,span,20)
+	# Never under an open note.
+	if h.hint!="" and h.paper_box.grow(4).intersects(plate):return
+	if h.chip_taken.any(func(r):return r.grow(4).intersects(plate)):return
+	h.slab(plate,Color(h.SHADE,.8))
+	h.label(h.strong,word,point.x,point.y+1,13,h.HONEY if taken<crew.ROOM else h.PALE,1)
+	plates.append([t.id,plate,word])
 func watch_map(pivot,scale0):
 	if !g.expedition:return
 	for t in g.climate.towers:
-		if !t.get("gunner",0) or t.team or t.station!="manned":continue
+		if !t.get("gunner",0) or t.team!=g.me or t.station!="manned":continue
 		var point=(pivot+t.p*scale0).round()-Vector2(0,5)
 		if h.mapbox.grow(-5.).has_point(point):crew_mark(point,.95)

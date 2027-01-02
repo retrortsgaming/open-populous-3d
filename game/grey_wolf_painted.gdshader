@@ -1,4 +1,5 @@
 shader_type spatial;
+#include "res://land_air.gdshaderinc"
 // Marks its pixels, so that hidden.gdshader draws nobody's outline over a wolf.
 stencil_mode write, compare_always, 1;
 
@@ -45,4 +46,5 @@ void fragment() {
 	EMISSION+=vec3(.052,.076,.135)*moon;
 	ROUGHNESS=mix(.48,.869,fur);
 	SPECULAR=mix(.27,.12,fur);
+	EMISSION+=land_air(VERTEX,VIEW,VIEW_MATRIX);
 }

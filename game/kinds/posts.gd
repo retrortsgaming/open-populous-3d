@@ -19,6 +19,9 @@ const AFTERMATH=45
 # lamp go dark, or has burnt its oil for five minutes, leaves its ladder.
 const NERVE=150
 const OIL=300
+# And when their patrol has been beaten, they don't wait for another one.
+const DESERTED=75
+const FORCE="Now bring down the lookouts. Firestorm does it from a distance."
 
 static func facing(p,red,west,i,clock):
 	# The rest direction is the road from West, away from their own fires.
@@ -131,7 +134,11 @@ func step():
 		if m.at>=1000:_turn(m,t)
 	if loud() and !open_posts().is_empty():
 		var age=s().clock-aux("alarm")
-		if age>OIL*HZ or (open_posts().size()<row.size() and age>NERVE*HZ):
+		if patrol()>0:s().aux.erase("beaten")
+		elif aux("beaten")==0:
+			s().aux.beaten=s().clock
+			g.inform("The patrol is beaten. Now bring down the lookouts.",4.)
+		if aux("beaten")>0 and s().clock-aux("beaten")>DESERTED*HZ or age>OIL*HZ or (open_posts().size()<row.size() and age>NERVE*HZ):
 			for m in open_posts():
 				var t=tower(m)
 				if t and t.hp>.0:_desert(m,t)
@@ -220,7 +227,7 @@ func progress():
 	var row=posts()
 	for m in row:
 		if m.done==0 and m.at>60:return "Talking them round   %d%%"%roundi(m.at*.1)
-	return "%d / %d dark"%[row.size()-open_posts().size(),row.size()]
+	return "%d of %d lookouts out"%[row.size()-open_posts().size(),row.size()]
 
 func ratio():
 	var row=posts()
@@ -230,15 +237,16 @@ func ratio():
 	return total/row.size()
 
 func banner():
-	if loud() and patrol()>0:return "Alarm"
+	if loud() and patrol()>0:return "Alarm. Beat the patrol first."
+	if loud() and !open_posts().is_empty():return FORCE
 	if aux("noticed")>8 and !loud():return "Their lamp is on you"
 	return ""
 
 func hint():
-	if loud():return "They know. Beat the patrol, then bring the lookouts down. Firestorm does it from a distance."
+	if loud():return "They know. Beat the patrol, then bring the lookouts down. Firestorm does it from a distance." if patrol()>0 else FORCE
 	var list=coats()
 	if list.is_empty():
-		if !s().aux.has("told") and g.village.dyes[0]<1:return "Hide two people under Veil at the foot of each lookout. Or come with an army."
+		if !s().aux.has("told") and g.village.dyes[0]<1:return "Hide two people in Hiding Mist at the foot of each lookout. Or come with an army."
 		return "Train another Spy at the Dye House. Or bring the lookouts down by force."
 	var bare=list.filter(func(u):return !u.coat)
 	if bare.size()==list.size():return "The coat is off. Walk the Spy away from everyone. It goes back on after two quiet seconds."

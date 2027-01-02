@@ -33,7 +33,7 @@ const WATCH={
 	"construction":["Finish the lookout","Click the timber count to select builders. Right-click the lookout site."],
 	"housing":["Finish the lodge","Click the timber count to select builders. Right-click the lodge site."],
 	"return":["Wait for the archer","When the archer reaches the ground, select them and right-click a blue lookout."],
-	"post":["Post an archer","Click your archer, then right-click a blue lookout. Wait for the climb."],
+	"post":["Post an archer","Click your archer, then right-click a blue lookout. It holds up to four archers."],
 	"climb":["Wait for the archer","Watch for the gold chevron above the lookout. It appears when the archer reaches the top."],
 	"hold":["Repel both raids","Leave the archer on duty. Defend your hearth through both raids."]
 }
@@ -174,6 +174,10 @@ func secure(i):
 func truce():
 	return false
 
+# Mission 3 teaches how to post an archer. There nobody goes up unasked.
+func lets_volunteer():
+	return index!=2
+
 func seals():
 	var count=0
 	for i in g.gates.size():
@@ -223,7 +227,7 @@ func shields_rival():
 	# closes it after ownership of the final blue gate is actually lost.
 	return !g.testing and (index!=9 or !state.shield_open or held_gates()==0)
 
-func deflect():
+func deflect(_site=null):
 	if state.clock<state.barrier_until:return
 	state.barrier_until=state.clock+3*HZ
 	g.fx.ritual(g.RED,6,2.4)
@@ -234,7 +238,7 @@ func deflect():
 func banner():
 	if state.alarm_until>state.clock:return state.message
 	if state.vent_warning:return "Vent in %ds. Hold Crown."%ceili(float(state.next_vent-state.clock)/HZ)
-	if index==9 and shields_rival():return "Rival hearth shielded"
+	if index==9 and shields_rival():return "Enemy hearth shielded"
 	return ""
 
 func alert(text0,seconds=4,loud=false):
@@ -379,12 +383,12 @@ func open_shield():
 		# gate later restores access without disabling their magic twice.
 		rival.s.cast_after=maxf(rival.s.cast_after,g.elapsed+14.)
 		g.fx.ritual(g.RED,4,3.8)
-		alert("Shield down. Rival spells silenced for 14s. Keep a gate.",5)
+		alert("Shield down. Enemies cannot cast for 14s. Keep a gate.",5)
 		g.mixbus.notice("secured",g.RED)
 	elif state.shield_open and state.pins and !count:
 		alert("The shield returned. Retake a gate.",4,true)
 	elif state.shield_open and !state.pins and count:
-		alert("The rival hearth is open again.",3)
+		alert("You can attack the enemy hearth again.",3)
 	state.pins=count
 
 # A reservation or a climb cannot guard the village. Read both ends of
@@ -392,8 +396,8 @@ func open_shield():
 func staffed():
 	for t in g.climate.towers:
 		if t.team!=0 or t.hp<=.0 or t.station!="manned" or !t.gunner:continue
-		var u=g.by_id(t.gunner)
-		if u and !u.team and u.hp>.0 and u.role=="slinger" and u.garrison==t.id and u.id>=state.after_id and !u.trance:return true
+		for u in g.combat.watch.crew.people(t):
+			if !u.team and u.hp>.0 and u.role=="slinger" and u.id>=state.after_id and !u.trance:return true
 	return false
 
 func watch_site():
@@ -471,7 +475,7 @@ func resolve(dt):
 		return
 	if index==9 and town.red_health<=.0:
 		state.end=true
-		g.tide.victory(0,g.RED,"The rival hearth fell.")
+		g.tide.victory(0,g.RED,"The enemy hearth fell.")
 		return
 	match index:
 		0:first_beacon()
@@ -486,7 +490,7 @@ func resolve(dt):
 			if hold_site(3,landing()):completed("The landing party holds Reach.")
 		5,7:
 			if hold_site(gate_index(),standing().is_empty()):
-				completed("The lookouts fell. Crown is secure." if index==5 else "The rival shore is open.")
+				completed("The lookouts fell. Crown is secure." if index==5 else "The enemy shore is open.")
 		6:
 			if !state.opened and secure(0) and secure(1):
 				state.opened=true
@@ -514,7 +518,7 @@ func raid_tick():
 		if state.clock in [166*HZ,268*HZ,331*HZ]:alert("Hearth raid in 14s. The gates are still waiting.",5,true)
 		if state.clock in [180*HZ,282*HZ,345*HZ]:
 			schedule_squad(-1,6 if state.clock==180*HZ else (9 if state.clock==282*HZ else 11))
-			alert("Rivals march on your hearth.",4,true)
+			alert("Enemies march on your hearth.",4,true)
 	var passed=state.clock-state.first
 	if state.warn<timed.size() and passed+ALERT>=timed[state.warn][0]*HZ:
 		var at=timed[state.warn]
@@ -531,7 +535,7 @@ func raid_tick():
 		if state.wave>=timed.size() or timed[state.wave][0]!=at[0]:
 			var destination="your hearth" if at[1]<0 else g.gates[at[1]].name
 			if state.wave>1 and timed[state.wave-2][0]==at[0]:destination="both gates"
-			alert("Rivals march on "+destination+".",4,true)
+			alert("Enemies march on "+destination+".",4,true)
 	if state.line.is_empty() or state.clock<state.next_spawn:return
 	# Expeditionary reinforcements leave the rival village one by one.
 	# Each has its own travel time, attack order, and physical risks.
@@ -690,7 +694,7 @@ func red_deployment(active):
 func replenish(dt):
 	var enemy=rival.s
 	if index>=5 and !g.by_id(enemy.hero):
-		if enemy.returning<=.0:enemy.returning=24.
+		if enemy.returning<=.0:enemy.returning=preload("res://catalogue.gd").RIVAL_RETURN
 		enemy.returning=maxf(.0,enemy.returning-dt)
 		if enemy.returning<=.00001:
 			var u=g.spawn(g.RED+Vector2(-1.43,-2.14),1,true)
@@ -897,7 +901,7 @@ func headline():
 		9:
 			if !state.shield_open:return "Capture a gate" if !seals() else "Capture a second gate"
 			if shields_rival():return "Retake a gate"
-			return "Destroy the rival hearth"
+			return "Destroy the enemy hearth"
 	return "Hold "+active_gate_name()
 
 func progress():
@@ -923,7 +927,7 @@ func progress():
 			return "%d / 2 gates"%(int(secure(0))+int(secure(1)))
 		9:
 			if shields_rival():return "%d / %d gates"%[seals(),1 if state.shield_open else 2]
-			return "Rival hearth %d%%"%ceili(town.red_health*100./480.)
+			return "Enemy hearth %d%%"%ceili(town.red_health*100./480.)
 	var seconds=floori(float(state.hold)/HZ)
 	if index==8:return "%d/4   %ds / %ds"%[mini(state.chain+1,4),seconds,STAND[index]]
 	return "%ds / %ds"%[seconds,STAND[index]]
@@ -1036,7 +1040,7 @@ func hint():
 			if occupy(gate_index()):return "Leave two people inside the ring until the beacon lights."
 			if state.chain==0:return "Hold the left mouse button and drag around your people. Right-click West on the map."
 			if state.chain==1:return "Right-click Crown on the map. Your fighters will attack its guard as they approach."
-			return "Drag over your fighters and right-click East. Bloom in Powers heals wounded fighters."
+			return "Drag over your fighters and right-click East. Heal in Powers gives them health back."
 		1:
 			match narrows_step():
 				"lodge":return "Choose Lodge in Build. Click open ground near your hearth."
@@ -1061,9 +1065,9 @@ func hint():
 		8:return "Send your group to "+active_gate_name()+". Leave two inside the ring until the flame catches."
 		9:
 			if !state.shield_open:return "Drag over your fighters. Right-click the marked gate." if !seals() else "Keep one gate blue while capturing a second to break the shield."
-			if shields_rival():return "Retake 1 gate to break the shield again. Only the first break silences rival spells."
-			return "Keep one gate blue. Drag over your fighters and right-click the rival hearth."
-	return "Keep 2 people inside the blue ring. Clear out rivals. Your Navigator counts as 2."
+			if shields_rival():return "Retake 1 gate to break the shield again. Only the first break stops enemy spells."
+			return "Keep one gate blue. Drag over your fighters and right-click the enemy hearth."
+	return "Keep 2 people inside the blue ring. Drive enemies out. Your Navigator counts as 2."
 
 func visit():
 	var p=target()

@@ -419,7 +419,7 @@ func prepare():
 		if unit and !unit.veil and unit.p.distance_squared_to(target)<.01:tracked_raider=unit.id
 func on_gate(candidate):
 	if mission:return gate>=0 and g.gates[gate]==candidate
-	return g.tide!=null and candidate==g.gates[g.tide.mark]
+	return g.tide!=null and !g.shared and candidate==g.gates[g.tide.mark]
 func chart(center,scale0):
 	if !mission or target==null:return
 	var pos=(center+target*scale0).round()
@@ -540,8 +540,14 @@ func hint():
 	var protected_note=selected_hint()
 	if protected_note!="":return protected_note
 	var callout=mission.banner()
-	if callout!="" and callout!="Rival hearth shielded":return callout
-	return ""
+	if callout=="Enemy hearth shielded":callout=""
+	# The story card folds itself away. When nothing has moved for a while, the
+	# exact next thing to do is on this line. A whole sentence already says it.
+	if mission.has_method("stalled") and mission.stalled() and !(g.lesson and g.lesson.visible and !g.lesson.folded):
+		var way=mission.hint().replace(" / "," of ")
+		if callout=="":return way
+		if way!="" and !callout.ends_with("."):return callout+". "+way
+	return callout
 
 # Fit a short page of the story once. Campaign recordings and the page
 # share exact wording. Balance lines without dropping the final words.
@@ -609,7 +615,7 @@ func help_rows(section,regular):
 			lines[5]=["Train","Click Guardian for a close fighter.","Choose Builder to add a worker."]
 		3:
 			lines[0]=["Skiff","From mission 5, choose Skiff in Build.","A skiff carries five people."]
-			lines[1]=["Balloon","From mission 6, a hall launches a two-seat","balloon. Archers shoot farther from the basket."]
+			lines[1]=["Balloon","From mission 6, a hall launches a two-seat","balloon. Its archers shoot twice as far, half again as hard."]
 			lines[6]=["Guard home","Keep defenders near the hearth while","your party is away."]
 			if g.stage_index in [4,7]:
 				lines[0]=["Home cove","Choose Skiff in Build and click the cove.","A skiff carries five people."]
@@ -655,5 +661,5 @@ func selected_hint():
 	if !mission or !g.village.selected or !g.chosen.is_empty():return ""
 	var site=g.village.registry.get(g.village.selected)
 	if !site or !protected_hearth(site):return ""
-	if g.stage_index+1<g.atlas.count():return "The rival hearth is protected. Click the objective above to find your target."
+	if g.stage_index+1<g.atlas.count():return "The enemy hearth is protected. Click the objective above to find your target."
 	return mission.hint()

@@ -266,6 +266,9 @@ func part(kind:String,at:Vector3,size1:Vector3,turn:Basis,push:float,stock=.0):
 		if stock<.19 and kind=="arch":tint=Color("805334").srgb_to_linear()
 		if stock==GUNWALE:tint=Color("63391e" if component%2 else "422519").srgb_to_linear()
 		if stock==CANVAS:tint=Color("c53617" if palette==1 else "235cb8").srgb_to_linear()
+		if stock==CANVAS and palette>1:
+			var dye=g.tribes.BANNER[palette]
+			tint=Color(dye.x,dye.y,dye.z)
 	o.setup(kind,dims,cuts[kind],Transform3D(base*turn,centre+relative),v,spin,tint,rng.randf(),band)
 	o.cutaway=failure
 	o.life=rng.randf_range(3.6,5.6) if kind not in ["petal","palm"] else rng.randf_range(2.34,3.89)
@@ -673,8 +676,12 @@ func draw(t):
 	for batch in near_batches.values():batch.used=0
 	var sight=g.sight if g.sight and g.sight.enabled and g.distance<23.28 else null
 	if !felling.active.is_empty():felling.render(self,t,sight)
-	submit(bodies,t,sight)
-	submit(details,t,sight)
+	# In an open whirlpool pieces go round and down the hole (spells/undertow_look.gd).
+	var whirls=g.water.whirls() if g.water else []
+	for l in whirls:l.tow_begin()
+	submit(bodies,t,sight,whirls)
+	submit(details,t,sight,whirls)
+	for l in whirls:l.tow_end()
 	ash(t)
 	for batch in batches.values():
 		if batch.mm.visible_instance_count!=batch.used:batch.mm.visible_instance_count=batch.used
@@ -693,7 +700,7 @@ func draw(t):
 	if mist.is_empty() and bodies.is_empty() and details.is_empty() and sparks.is_empty() and fires.is_empty():dirty=false
 	if watch:watch.mark("debris")
 
-func submit(parts,t,sight):
+func submit(parts,t,sight,whirls=[]):
 	for b in parts:
 		if !b.course.is_empty():continue
 		var pose=b.transform_at(t)
@@ -708,6 +715,13 @@ func submit(parts,t,sight):
 			amount=1.-(1.-amount)*smoothstep(start,end,time)
 		b.drawn=1.-amount
 		if amount>.996:continue
+		if !whirls.is_empty() and b.wet:
+			var towed=false
+			for l in whirls:
+				if l.tow(b,pose,1.-amount):
+					towed=true
+					break
+			if towed:continue
 		var batch=near_batches[b.skin] if amount>.007 else batches[b.skin]
 		var mm:MultiMesh=batch.mm
 		var idx=batch.used

@@ -20,7 +20,7 @@ var POINTER={
 	"west":"Drag over your fighters. Right-click West on the map.",
 	"east":"Cast Upwell on the eastern gold ripple.",
 	"readyroad":"Send your fighters into the last unlit circle.",
-	"guard":"Keep both gates blue. Clear rivals from the rings.",
+	"guard":"Keep both gates blue. Drive enemies out of the rings.",
 	"tide":"Drag over your fighters. Right-click the gold mark.",
 	"point":"Leave two in the ring as the tide turns.",
 	"wood":"Click the timber count. Right-click a tree.",
@@ -482,7 +482,7 @@ func halo(p,r):
 	draw_arc(p,r,0.,TAU,48,IVORY,1.4,true)
 
 func pin(p):
-	var pos=h.mapbox.get_center()+p*h.mapbox.size/Vector2(120,88)
+	var pos=h.mapbox.get_center()+p*h.mapbox.size/g.world.view
 	if h.mapbox.has_point(pos):halo(pos,10.)
 
 # An accepted cast is already acting on this crossing. The visual

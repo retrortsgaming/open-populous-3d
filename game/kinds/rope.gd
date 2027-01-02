@@ -37,7 +37,9 @@ func leave():
 		u.anchor=u.p
 		u.goal=u.p
 
+func lacking():return v.short_handed(site(),int(task().n))
 func hint():
+	if lacking():return v.more_over()
 	if crew().size()>=int(task().n) and !here():return "The keeper is coming down from Crown. Wait for him at the rope."
 	return ""
 

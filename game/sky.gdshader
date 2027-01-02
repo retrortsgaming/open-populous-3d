@@ -10,9 +10,16 @@ uniform vec3 origin;
 // Story scenes: the place whose clouds are drawn while the lens is on its way.
 uniform vec3 anchor=vec3(0.);
 uniform vec3 disc;
+// Maps of a match: how much of the sun or moon is up (orb), and how far it is the moon.
+uniform float orb=1.;
+uniform float moonlit=0.;
 uniform vec4 climate;
 uniform float dusk;
 uniform float eruption;
+// Shared maps: the smoke of a burning mountain over the whole land.
+uniform float smoke=0.;
+// A golden evening on some maps of a match, 0 everywhere else.
+uniform float gilt=0.;
 uniform float hours;
 global uniform vec4 bounce;
 uniform sampler2D currents : repeat_enable,filter_linear_mipmap;
@@ -548,10 +555,14 @@ vec4 traverse(vec3 direction,vec3 up,float elevation,float solar) {
 	sun_light=mix(sun_light,vec3(.218,.293,.386),wet);
 	floor_light=mix(floor_light,vec3(.083,.041,.119),dusk);
 	sun_light=mix(sun_light,vec3(.872,.263,.14),dusk);
+	floor_light=mix(floor_light,vec3(.170,.112,.066),gilt);
+	sun_light=mix(sun_light,vec3(1.12,.80,.43),gilt);
 	floor_light=mix(floor_light,vec3(.002,.006,.02),climate.x);
 	sun_light=mix(sun_light,vec3(.036,.061,.118),climate.x);
 	floor_light=mix(floor_light,vec3(.083,.022,.024),eruption);
 	sun_light=mix(sun_light,vec3(.883,.176,.041),eruption);
+	floor_light=mix(floor_light,vec3(.030,.025,.027)*mix(.25,1.,day),smoke);
+	sun_light=mix(sun_light,vec3(.300,.215,.170)*mix(.25,1.,day),smoke);
 
 #if defined(SKY_FORM) && defined(SKY_SCRIPT)
 	// The colour script lights the clouds: fill below, key above.
@@ -573,6 +584,7 @@ vec4 traverse(vec3 direction,vec3 up,float elevation,float solar) {
 	vec3 edge=mix(vec3(1.18,1.054,.842),vec3(1.42,.596,.219),dusk);
 	edge=mix(edge,vec3(.278,.438,.554),wet);
 	edge=mix(edge,vec3(1.42,.451,.114),eruption);
+	edge=mix(edge,vec3(1.10,.500,.210),smoke);
 #if defined(SKY_FORM) && defined(SKY_SCRIPT)
 	edge=mix(tone_cloud,tone_key,.5)*1.15;
 #endif
@@ -703,6 +715,18 @@ float veil45(vec3 dir){
 }
 #endif
 
+// A full moon with its grey seas, and a cool ring of light round it.
+vec3 moonlight(vec3 dir,float solar){
+	vec3 side=normalize(cross(disc,vec3(.0,1.,.0))+vec3(.0001));
+	vec2 p=vec2(dot(dir,side),dot(dir,cross(side,disc)))/.0335;
+	float r=length(p);
+	float seas=exp(-dot(p-vec2(-.32,.34),p-vec2(-.32,.34))*7.)+.9*exp(-dot(p-vec2(.25,.38),p-vec2(.25,.38))*13.)
+		+.8*exp(-dot(p-vec2(-.5,-.12),p-vec2(-.5,-.12))*9.)+.6*exp(-dot(p-vec2(.38,-.05),p-vec2(.38,-.05))*16.);
+	seas*=.75+.5*textureLod(currents,p*.31+.2,0.).r;
+	vec3 face=vec3(1.62,1.68,1.74)*(1.-.52*clamp(seas,.0,1.))*(1.-.16*r*r);
+	float ring=.0016/(.0016+solar*solar);
+	return face*(1.-smoothstep(.93,1.01,r))+vec3(.20,.28,.46)*ring*.55+vec3(.030,.044,.085)*exp(-solar*3.4);
+}
 vec3 sky_colour(vec3 dir,vec3 up,float elev,vec3 starlight,float loft,vec4 half_clouds) {
 	float h=clamp(elev,0.,1.);
 	float wet=climate.w;
@@ -736,12 +760,19 @@ vec3 sky_colour(vec3 dir,vec3 up,float elev,vec3 starlight,float loft,vec4 half_
 	horizon=mix(horizon,mix(vec3(.422,.141,.231),vec3(1.42,.394,.084),afterglow),dusk);
 	mid=mix(mid,mix(vec3(.113,.079,.236),vec3(.318,.096,.155),afterglow),dusk);
 	zenith=mix(zenith,vec3(.044,.041,.157),dusk);
+	horizon=mix(horizon,vec3(1.02,.60,.21),gilt);
+	mid=mix(mid,vec3(.58,.40,.17),gilt);
+	zenith=mix(zenith,vec3(.13,.17,.21),gilt);
 	horizon=mix(horizon,vec3(.027,.057,.127),night);
 	mid=mix(mid,vec3(.009,.021,.063),night);
 	zenith=mix(zenith,vec3(.001,.004,.018),night);
 	horizon=mix(horizon,vec3(1.331,.148,.019),eruption*.95);
 	mid=mix(mid,vec3(.313,.056,.043),eruption);
 	zenith=mix(zenith,vec3(.065,.017,.024),eruption);
+	float smoky=smoke*(1.-.86*night);
+	horizon=mix(horizon,vec3(.640,.270,.105),smoky);
+	mid=mix(mid,vec3(.165,.118,.104),smoky);
+	zenith=mix(zenith,vec3(.040,.034,.037),smoky);
 #ifdef SKY_SCRIPT
 	// One row of the colour script. Only the sector around a low sun
 	// takes the warm horizon; the opposite side keeps the cool one.
@@ -760,10 +791,12 @@ vec3 sky_colour(vec3 dir,vec3 up,float elev,vec3 starlight,float loft,vec4 half_
 	// Stars go out behind a cloud well before it is solid.
 	starlight*=pow(1.-clamp(half_clouds.w,.0,1.),3.);
 #endif
+	starlight*=1.-.95*smoke;
 	skybase+=starlight*night*smoothstep(.025,.245,h)*.82;
 
 	vec3 warmth=mix(vec3(1.04,.846,.572),vec3(1.43,.492,.093),dusk);
-	skybase+=sunny*warmth*aerosol*(.107+.162*dusk+.112*low);
+	float lit=sunny*orb*(1.-moonlit);
+	skybase+=lit*warmth*aerosol*(.107+.162*dusk+.112*low);
 	vec4 clouds=vec4(.0);
 	float veil=.0;
 #ifdef SKY_FORM
@@ -780,6 +813,7 @@ vec3 sky_colour(vec3 dir,vec3 up,float elev,vec3 starlight,float loft,vec4 half_
 	vec3 ice=mix(vec3(.735,.851,1.),vec3(1.113,.455,.259),dusk);
 	ice=mix(ice,vec3(.139,.21,.286),wet);
 	ice=mix(ice,vec3(.676,.214,.095),eruption);
+	ice=mix(ice,vec3(.260,.170,.130),smoke);
 	ice=mix(ice,vec3(.029,.053,.108),night);
 #ifdef SKY_SCRIPT
 	ice=mix(tone_cloud,tone_horizon,.35);
@@ -796,8 +830,9 @@ vec3 sky_colour(vec3 dir,vec3 up,float elev,vec3 starlight,float loft,vec4 half_
 	float window=through*(1.-.49*veil);
 	float disk=1.-smoothstep(.0308,.0339,solar);
 	vec3 core=mix(vec3(5.26,4.87,3.54),vec3(5.36,3.26,1.174),dusk);
-	amb+=sunny*window*window*disk*core;
-	amb+=sunny*(.148+.852*window)*(1.54*aureole+.038*aerosol)*warmth;
+	amb+=lit*window*window*disk*core;
+	amb+=lit*(.148+.852*window)*(1.54*aureole+.038*aerosol)*warmth;
+	if(moonlit>.001&&solar<.9)amb+=moonlight(dir,solar)*moonlit*orb*window*window*(1.-loft)*(1.-.8*wet);
 	float mist=bounce.w*low*(.104+.082*clouds.w);
 #ifdef SKY_SCRIPT
 	return mix(amb,horizon,mist);

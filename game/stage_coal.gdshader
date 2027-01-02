@@ -1,5 +1,6 @@
 shader_type spatial;
 render_mode diffuse_burley,specular_disabled;
+#include "res://land_air.gdshaderinc"
 // A coal that is still alive: black crust, fire in the cracks, breathing.
 uniform float heat=1.;
 varying vec3 at;
@@ -15,4 +16,5 @@ void fragment(){
 	ALBEDO=mix(vec3(.030,.022,.020),vec3(.12,.10,.095),smoothstep(.6,.8,n));
 	ROUGHNESS=.95;
 	EMISSION=(vec3(1.,.21,.025)*(.34+1.5*crack)+vec3(1.,.62,.20)*crack*crack*.8)*breath*heat;
+	EMISSION+=land_air(VERTEX,VIEW,VIEW_MATRIX);
 }

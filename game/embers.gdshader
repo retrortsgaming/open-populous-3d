@@ -5,6 +5,12 @@ uniform float power=1.;
 uniform int kind;
 // Rain before the lens of a story scene.
 uniform float glass=0.;
+// Snow hangs in the world, not on the lens: how far the air has passed by, how
+// high its middle is over the sea, and the radius of the planet.
+uniform vec2 sky_at;
+uniform float sky_high;
+uniform float globe=40.;
+uniform bool hasty=false; // the snowfall of the first builds
 #ifdef FINE_RAIN
 uniform vec3 tone=vec3(.5,.6,.7);
 uniform float slant=2.6;
@@ -12,6 +18,14 @@ uniform float slant=2.6;
 varying vec4 light;
 varying vec3 surf;
 float h(float p){return fract(sin(p*213.31)*12391.247);}
+// Even chance for thousands of flakes. The sine above runs out of digits there, and
+// whole handfuls of flakes would hang in one spot.
+float lot(float p){
+	p=fract(p*.1031);
+	p*=p+33.33;
+	p*=p+p;
+	return fract(p);
+}
 void vertex(){
 	surf=VERTEX;
 	float i=float(INSTANCE_ID)+1.;
@@ -22,13 +36,39 @@ void vertex(){
 	vec3 dim=vec3(0.);
 	float t=0.;
 	light=vec4(0.);
-	if(kind==0 || kind==1){
-		t=fract(time*(kind==0?1.07:.157)+b);
-		float drift=kind==0?1.8:2.6;
-		origin=vec3((a-.5)*36.+drift*t+(kind==1?sin(time*1.72+i)*.76:0.),17.-t*22.,(c-.5)*36.);
-		dim=(kind==0?vec3(.011,.38,.011):vec3(.036))*(.48+.92*a);
-		light=vec4(.71,.84,1.,(kind==0?.29:.77)*power*smoothstep(0.,.07,t)*(1.-smoothstep(.72,1.,t)));
-		if(kind==0)VERTEX.x-=VERTEX.y*3.4;
+	if(kind==1){
+		// climate.gd flake() says the same for the tests.
+		float rise;
+		vec2 m;
+		float small=.48+.92*a;
+		if(hasty){
+			rise=mod(17.-b*22.-time*(2.9+1.1*h(i+5.5))-sky_high,22.);
+			m=vec2((a-.5)*36.+time*.41+sin(time*1.72+i)*.42,(c-.5)*36.+sin(time*1.13+i*2.)*.25)-sky_at;
+		}else{
+			// It floats down: the small ones slower, all of them swaying at a pace of
+			// their own, and a soft wind that comes and goes carries the light ones further.
+			a=lot(i+20.1);
+			b=lot(i*1.37+10.2);
+			c=lot(i*2.11+.9);
+			float slow=.45+.35*a;
+			small=.66+1.06*a*a;
+			rise=mod(17.-b*22.-time*(.50+.42*a+.10*c)-.10*sin(time*slow*1.3+i*3.)-sky_high,22.);
+			vec2 wind=vec2(.22*time+.50*sin(.29*time)+.16*sin(.71*time+1.),.35*sin(.23*time+2.))*(1.2-.45*a);
+			m=vec2((a-.5)*36.+sin(time*slow+i)*.34+sin(time*slow*.43+i*1.7)*.30,(c-.5)*36.+cos(time*slow*.81+i*2.)*.30)+wind-sky_at;
+		}
+		m=mod(m+18.,36.)-18.;
+		float s=max(length(m),.0001);
+		float up=globe+sky_high+rise-5.;
+		origin=vec3(m.x/s*sin(s/globe)*up,cos(s/globe)*up-globe-sky_high,m.y/s*sin(s/globe)*up);
+		dim=vec3(.036)*small;
+		vec2 rim=smoothstep(vec2(18.),vec2(15.),abs(m));
+		light=vec4(.71,.84,1.,.77*power*smoothstep(22.,20.5,rise)*smoothstep(0.,6.2,rise)*rim.x*rim.y);
+	}else if(kind==0){
+		t=fract(time*1.07+b);
+		origin=vec3((a-.5)*36.+1.8*t,17.-t*22.,(c-.5)*36.);
+		dim=vec3(.011,.38,.011)*(.48+.92*a);
+		light=vec4(.71,.84,1.,.29*power*smoothstep(0.,.07,t)*(1.-smoothstep(.72,1.,t)));
+		VERTEX.x-=VERTEX.y*3.4;
 #ifdef FINE_RAIN
 		// Thin long drops leaning on the wind, coming down in gusts.
 		t=fract(time*(1.21+.34*c)+b);
@@ -39,7 +79,7 @@ void vertex(){
 		VERTEX=surf;
 		VERTEX.x-=VERTEX.y*slant*9.;
 #endif
-		if(kind==0&&glass>.5){
+		if(glass>.5){
 			// More of them, thin, never wider than a hair on the picture. What
 			// falls right before the glass is not there at all.
 			origin.xz*=.8;

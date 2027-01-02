@@ -30,7 +30,7 @@ func build():
 	wood.emission_enabled=true
 	wood.emission=Color(.9,.45,.12)
 	wood.emission_energy_multiplier=.5
-	pole.material_override=wood
+	pole.material_override=preload("res://land_coat.gd").over(wood)
 	own(s.placed(pole,z.p),false)
 	var dust=[]
 	var motes=[]

@@ -1,6 +1,7 @@
 shader_type spatial;
 // Thrown rock, clods, driftwood. One bounce at a landing time found when cast.
 render_mode cull_disabled,skip_vertex_transform,specular_schlick_ggx;
+#include "res://land_air.gdshaderinc"
 global uniform float tide_radius;
 uniform float now;
 uniform sampler2D field:filter_linear,repeat_enable;
@@ -67,4 +68,5 @@ void fragment(){
 	ROUGHNESS=.92;
 	SPECULAR=.25;
 	EMISSION=mix(vec3(1.5,.1,.005),vec3(4.2,1.3,.14),clamp(hot,0.,1.))*hot*(.35+.9*grit*(1.-abs(n.z)*.5));
+	EMISSION+=land_air(VERTEX,VIEW,VIEW_MATRIX);
 }

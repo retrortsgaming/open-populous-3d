@@ -160,7 +160,7 @@ static func run(c):
 		var b=fleet[i]
 		c.sail(b,b.p+Vector2(-1.1,.3 if i==0 else -.1),3.9+.25*i,"in")
 		at(c,.2+.35*i,func():S.ramp_value(c,2.2,func(k):
-			if is_instance_valid(b.sheet):b.sheet.set_instance_shader_parameter("reef",1.-.75*smoothstep(.0,1.,k))))
+			if is_instance_valid(b.sheet):open_up(b.sheet,k)))
 	c.sound("yard_launch1",FOOT,.5)
 	# And those who brought a light let it go after the others.
 	for i in 4:at(c,.5+.62*i,func():
@@ -417,3 +417,12 @@ static func hop(c,a,high:float,pace:float):
 static func at(c,late:float,what:Callable):
 	await c.wait(late)
 	if c.running():what.call()
+
+# Tied up at first, then it drops and fills, and stays a little shortened.
+static func open_up(sheet,k:float):
+	const Sailcloth=preload("res://sailcloth.gd")
+	if !Sailcloth.ready(sheet):
+		sheet.set_instance_shader_parameter("reef",1.-.75*smoothstep(.0,1.,k))
+		return
+	Sailcloth.furl(sheet,1.-minf(k*1.35,1.))
+	sheet.set_instance_shader_parameter("reef",.25*smoothstep(.3,1.,k))

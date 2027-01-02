@@ -109,7 +109,7 @@ func scene(g)->bool:
 
 # True when this result is told by a scene of its own.
 func staged_result(g)->bool:
-	if !on or g.state not in ["won","lost"] or !g.has_method("ending_scenes"):return false
+	if !on or g.state not in ["won","lost"] or g.get("shared") and g.state=="won" or !g.has_method("ending_scenes"):return false
 	return !g.ending_scenes(g.state=="won").is_empty()
 
 func hush(g)->bool:
@@ -272,7 +272,7 @@ func results(b,dt,g):
 	if !result_done:
 		result_done=true
 		result_queue=endings(g)
-		result_at=b.clock+(2.6 if g.state=="won" else .9)
+		result_at=b.clock+(1.5 if g.get("shared") else 2.6 if g.state=="won" else .9)
 	if result_at>=.0 and b.clock>=result_at and !result.playing and !result_queue.is_empty():
 		var key=result_queue.pop_front()
 		if has(key):
@@ -285,6 +285,7 @@ func results(b,dt,g):
 
 func endings(g)->Array:
 	if g.state=="lost":return ["lose"]
+	if g.get("shared"):return ["finale","end_long"]
 	if g.mission:
 		return ["end_m10","finale","credits"] if g.stage_index==9 else ["end_m%02d"%(g.stage_index+1)]
 	return ["end_long"] if g.expedition else ["end_twin"]

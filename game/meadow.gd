@@ -63,7 +63,7 @@ func sync(w,g,now:float):
 	mat.set_shader_parameter("wild",kind==3)
 	mat.set_shader_parameter("view_range",distance)
 	mat.set_shader_parameter("proximity",1.-smoothstep(11.,27.,distance))
-	for key in ["spring","turf_sun","sites","site_count","aftermath_map","aftermath_live","aftermath_fade","lay_map"]:
+	for key in ["spring","turf_sun","sites","site_count","yards","yard_ways","aftermath_map","aftermath_live","aftermath_fade","lay_map"]:
 		var x=w.sea_mat.get_shader_parameter(key)
 		if x!=null:mat.set_shader_parameter(key,x)
 
@@ -107,8 +107,8 @@ func setup(w):
 	mat.set_shader_parameter("basin",w.BASIN)
 	mat.set_shader_parameter("map_grassland",w.sea_mat.get_shader_parameter("map_grassland"))
 	mat.set_shader_parameter("look_ground",Looks.on("ground_material"))
-	if w.stage_index>=0:
-		var tint=w.profile.ecology
+	if w.stage_index>=0 or !w.match_map.is_empty():
+		var tint=w.profile.ecology if w.stage_index>=0 else w.match_map.tint
 		mat.set_shader_parameter("tint",Vector3(tint[0],tint[1],tint[2]))
 	var surface=SurfaceTool.new()
 	surface.begin(Mesh.PRIMITIVE_TRIANGLES)

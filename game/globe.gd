@@ -2,6 +2,7 @@ extends Node3D
 signal changed_land(area)
 var long_map=false
 const Maps=preload("res://campaign_planets.gd")
+const SharedMaps=preload("res://net/shared_maps.gd")
 var span=256
 var latitude_cap=57.
 var profile={}
@@ -29,6 +30,13 @@ const DEFAULT_GATES=[Vector2(-15,-17),Vector2(22,14)]
 var GATES=DEFAULT_GATES
 const DEFAULT_BRIDGES=[Vector2(-25,0),Vector2(-16.5,14)]
 var BRIDGES=DEFAULT_BRIDGES
+# One hearth for every tribe, by row. In a shared match the map says where.
+var homes:Array[Vector2]=[DEFAULT_BASE,DEFAULT_RED]
+# How much of the planet the small map shows, in metres.
+const DEFAULT_VIEW=Vector2(120,88)
+var view=DEFAULT_VIEW
+var lava:Array[Vector2i]=[] # cells full of molten rock, only on shared maps
+var match_map={} # the map of a shared match, see net/shared_maps.gd
 var heights:Image=Image.create_empty(W,H,false,Image.FORMAT_RF)
 # Renderer and saves keep the RF image. Movement reads the same float32
 # samples without four Image calls for every foot, hit and projectile.
@@ -54,6 +62,10 @@ var occupied=[]
 var props=[]
 var clusters={}
 var close_props=[]
+# What Flatten Land has cleared for good: [middle, radius, w.phase at the cast]. Saved.
+# Trees and stones carry "cleared" themselves, this is for the plants that are only drawn.
+var clearings=[]
+var sinking=[]   # what goes into the ground right now, see sink(). Only the picture
 var cells={}
 var revision=0
 var chart=Image.create_empty(240,176,false,Image.FORMAT_RGB8)
@@ -63,6 +75,7 @@ const Horizon=preload("res://atmosphere.gd")
 const Looks=preload("res://looks.gd")
 const Groves=preload("res://groves.gd")
 var groves
+var flora # plants for the eye alone, only on shared maps
 var mirrors=Horizon.new()
 var oak=preload("res://models/oak.glb")
 var trees=preload("res://models/tree.glb")
@@ -380,6 +393,32 @@ func configure_campaign(index:int):
 	if !profile.is_empty():
 		layout=profile.seed
 		long_map=true
+	homes=[BASE,RED]
+# A fair map for 2 to 4 tribes. BASE and RED stay the first two homes for what
+# only looks; rules read homes[row].
+func configure_shared(id:String,seed0:int)->bool:
+	match_map=SharedMaps.find(id)
+	if match_map.is_empty():return false
+	layout=seed0
+	long_map=true
+	homes=match_map.homes
+	BASE=homes[0]
+	RED=homes[1]
+	GATES=match_map.gates
+	CROWN=GATES[-1]
+	REACH=GATES[0]
+	# No channel to bridge: the two marks lie in open sea.
+	BRIDGES=[Vector2(0,61),Vector2(0,-61)]
+	if match_map.large:view=DEFAULT_VIEW*(1.62 if match_map.wide else 1.25)
+	BASIN=SharedMaps.BASIN
+	ISLET=SharedMaps.ISLET
+	VENT=Vector2.ZERO if match_map.get("fire",false) else SharedMaps.VENT
+	if match_map.wide:
+		# Far behind the last home, where the two ends of the chart meet.
+		BASIN=Vector2(-118,0)
+		ISLET=Vector2(114,30)
+		VENT=Vector2(116,-28)
+	return true
 func _ready():
 	RenderingServer.global_shader_parameter_set("tide_radius",float(R))
 	if stage_index>=0:
@@ -389,7 +428,7 @@ func _ready():
 		build_islands()
 		if valid_layout():break
 		print("Reroll disconnected or bypassed crossings ",layout)
-		layout=562 if attempt>=7 else 100000+posmod(layout*47+22861,900000)
+		layout=(match_map.seed_base if !match_map.is_empty() else 562) if attempt>=7 else 100000+posmod(layout*47+22861,900000)
 	# Install after all temporary bridge probes and layout rerolls.
 	foot_cost=preload("res://terrain_weights.gd").new(self)
 	create_surface()
@@ -400,6 +439,7 @@ func valid_layout():
 	return accepted
 func _test_crossings():
 	if stage_index>=0:return Maps.validate(self)
+	if !match_map.is_empty():return SharedMaps.valid(self)
 	# Probe the route on a temporary navigation mask, leaving the height map intact.
 	for i in 2:
 		if !path(BASE,GATES[i]).is_empty() or path(RED,GATES[i]).is_empty():return false
@@ -428,6 +468,9 @@ func build_islands():
 	if stage_index>=0:
 		Maps.build(self)
 		_far_side()
+		return
+	if !match_map.is_empty():
+		SharedMaps.build(self)
 		return
 	var islands=ISLES.duplicate(true)
 	for j in islands.size():
@@ -560,8 +603,10 @@ func wind_frame(game):
 	var now:float=game.flytime if game.front else game.elapsed+game.step_bank
 	var dir=Vector2.from_angle(.36+.24*sin(.095*now)+.11*sin(.274*now))
 	var force:float=clampf(game.climate.state.w,.0,1.)
+	var air=game.climate.hour()
+	if air!=null:force=maxf(force,air.wind)
 	RenderingServer.global_shader_parameter_set("forest_weather",Vector4(now,force,dir.x,dir.y))
-	if game.settings and (meadow or game.settings.meadow!="Off"):
+	if game.settings and !(match_map.has("country") and match_map.country.has("bare")) and (meadow or game.settings.meadow!="Off"):
 		if !meadow:meadow=preload("res://meadow.gd").new()
 		meadow.sync(self,game,now)
 	var influence=Vector4.ZERO
@@ -573,11 +618,13 @@ func wind_frame(game):
 			var eye=up(zone.p)*R
 			influence=Vector4(eye.x,eye.y,eye.z,power)
 	RenderingServer.global_shader_parameter_set("forest_gale",influence)
+	if flora:flora.sync(game)
 # Passages of globe.gdshader that are switched on, by look.
 static func surface_looks()->Array:
 	var out=[]
 	for pair in [["swell","SEA_SWELL"],["sea_moods","SEA_MOODS"],["night_side","NIGHT_SIDE"],["wet_weather","WET_LAND"]]:
 		if Looks.on(pair[0]):out.append(pair[1])
+	if !Looks.on("build_holo"):out.append("PLOT_GLAZE")
 	return out
 func create_surface():
 	trail.set_pixel(0,0,Color8(0,0,0,PRINT_WAY))
@@ -593,10 +640,12 @@ func create_surface():
 	sea_mat.set_shader_parameter("domain",span/256.)
 	sea_mat.set_shader_parameter("villages",Vector4(BASE.x+2.,BASE.y+1.15,RED.x-2.,RED.y+1.5))
 	sea_mat.set_shader_parameter("landmarks",Vector4(VENT.x,VENT.y,BASIN.x,BASIN.y))
+	if match_map.has("lift"):sea_mat.set_shader_parameter("crater_lift",match_map.lift)
 	sea_mat.set_shader_parameter("reflection_curve",.0118*256./span)
 	if stage_index>=0:
 		var tint=profile.ecology
 		sea_mat.set_shader_parameter("turf_tint",Vector3(tint[0],tint[1],tint[2]))
+	elif !match_map.is_empty():sea_mat.set_shader_parameter("turf_tint",Vector3(match_map.tint[0],match_map.tint[1],match_map.tint[2]))
 	Horizon.bind(sea_mat,false)
 	trail_tex=ImageTexture.create_from_image(trail)
 	sea_mat.set_shader_parameter("tracks",trail_tex)
@@ -613,10 +662,31 @@ func create_surface():
 	if !preload("res://looks.gd").on("ground_tiles") or !preload("res://ground_tiles.gd").cut(ground,mesh):ground.mesh=mesh
 	add_child(ground)
 	refresh_chart()
+# Trodden ground in a shared match: every tribe gets its share of the twenty
+# places the ground can show, and each way leads to the nearest hearth.
+func tread_yards():
+	if match_map.is_empty():return
+	var own=homes.map(func(_home):return [])
+	for o in occupied:
+		if o[0] in GATES:continue
+		for i in homes.size():
+			if o[0].distance_to(homes[i])<13.:own[i].append(o[0])
+	var sites=PackedVector2Array()
+	var yards=PackedVector2Array()
+	for k in 20:
+		for i in homes.size():
+			if k>=own[i].size() or sites.size()>=20:continue
+			sites.append(own[i][k])
+			yards.append(homes[i]+Vector2(2.,1.15))
+	var count=sites.size()
+	sites.resize(20)
+	yards.resize(20)
+	for pair in [["sites",sites],["site_count",count],["yards",yards],["yard_ways",true]]:sea_mat.set_shader_parameter(pair[0],pair[1])
 func load_heights(bytes:PackedByteArray):
 	# A checkpoint can restore a bridge mid-rise, before prop placement.
 	heights.set_data(W,H,false,Image.FORMAT_RF,bytes)
 	_samples=bytes.to_float32_array()
+	easing.clear()
 	relief+=1
 	quick=null
 	invalidate_paths()
@@ -704,26 +774,7 @@ func pick(cam:Camera3D,s:Vector2):
 # 1.10 width. Navigation radii describe paths, not the mesh in contact.
 const ROOT_RADIUS=.88
 func firm_ground(p:Vector2,radius:float,drop:float,rise:float)->bool:
-	var h=altitude(p)
-	if h<.41 or absf(p.y)>latitude_cap:return false
-	var low=maxf(.28,h-drop)
-	var high=h+rise
-	# A metre of east/west travel covers more chart cells near the poles.
-	var step=Vector2(1./maxf(.14,cos(p.y/R)),1.)
-	var edge=radius*step
-	for i in 24:
-		var q=p+Vector2.from_angle(i*TAU/24.)*edge
-		var z=altitude(q)
-		if z<low or z>high:return false
-	# Catch holes and ridges under the interior as well as a bad rim.
-	var first=Vector2i(((p-edge)*2.).ceil())
-	var last=Vector2i(((p+edge)*2.).floor())
-	for y in range(first.y,last.y+1):
-		for x in range(first.x,last.x+1):
-			if ((Vector2(x,y)*.5-p)/step).length_squared()>radius*radius:continue
-			var z=raw(x,y)
-			if z<low or z>high:return false
-	return true
+	return Plots.firm(self,p,radius,drop,rise)
 
 func tower_ground(p:Vector2,factor=1.)->bool:
 	# Leave room for curvature and the small movement on a shot. The
@@ -731,20 +782,61 @@ func tower_ground(p:Vector2,factor=1.)->bool:
 	return firm_ground(p,ROOT_RADIUS*factor,.102*factor,.125*factor)
 
 func build_ground(p:Vector2,kind:String,factor=1.)->bool:
-	if !edits.is_empty() or !_firm(p,kind,factor):return false
-	# Little height in all, but no steep step under the walls either.
-	return !Plots.UNDER.has(kind) or Plots.ground(self,p,Plots.UNDER[kind])[2]<=Plots.EDGE
+	return edits.is_empty() and Plots.holds(self,p,kind,factor)
 
-func _firm(p:Vector2,kind:String,factor:float)->bool:
-	match kind:
-		"lookout","tower":return tower_ground(p,factor)
-		"lodge","dyehouse":return firm_ground(p,1.15,.18,.23)
-		"boatyard":return firm_ground(p,.95,.24,.3)
-		"hall","longhouse":return firm_ground(p,1.34,.18,.23)
-		"statue","shrine":return firm_ground(p,1.05,.165,.22)
-		"beacon":return firm_ground(p,.54,.11,.14)
-		"fence":return firm_ground(p,.4,.103,.15)
-	return true
+# Small bumps are no reason to refuse: the builders level them (plots.gd).
+# The answer is kept until something changes, the pointer asks many times.
+var _bed=[null,[]]
+func levelling(p:Vector2,kind:String,factor=1.)->Array:
+	if !edits.is_empty() or !Plots.SHAPES.has(kind):return []
+	var now=[p,kind,factor,revision,occupied.size(),soil,relief]
+	if _bed[0]!=now:_bed=[now,Plots.level(Plots.Land.new(self),p,kind,factor)]
+	return _bed[1]
+func plot_ground(p:Vector2,kind:String,factor=1.)->bool:
+	return build_ground(p,kind,factor) or !levelling(p,kind,factor).is_empty()
+# Before the new building is entered in occupied. For the rules the plot is level
+# at once, so nobody has to wait for it; only the eye sees the earth move (_ease).
+func prepare_plot(p:Vector2,kind:String,factor=1.):
+	if build_ground(p,kind,factor):return
+	var points=levelling(p,kind,factor)
+	if points.is_empty():return
+	var plants=props.filter(func(o):return p.distance_to(o.p)<4.5).map(func(o):return [o,altitude(o.p)])
+	var gone=[]
+	for c in points:
+		gone.append([(c[0]+256)&(W-1),clampi(c[1]+128,0,H-1),raw(c[0],c[1])-c[2]])
+		put(c[0],c[1],c[2])
+	for row in plants:row[1]-=altitude(row[0].p)
+	easing.append([.0,gone,plants.filter(func(row):return absf(row[1])>.004)])
+	revision+=1
+	lock_sites()
+	var cell=Vector2i((p*2).round())
+	charts.append(cell)
+	changed_land.emit(Rect2i(cell-Vector2i(13,13),Vector2i(27,27)))
+	for row in plants:position_prop(row[0])
+	if groves:groves.disturb(p,7.)
+	stale=true
+	if !lazy:dress()
+
+# What still shows of the old ground: [age, [column, row, metres], [plant, metres]].
+# Only the picture, never the rules and never saved.
+const EASE=.55
+var easing=[]
+func _surface()->Image:
+	if easing.is_empty():return heights
+	var view:Image=heights.duplicate()
+	for e in easing:
+		var left=1.-smoothstep(.0,EASE,e[0])
+		for c in e[1]:view.set_pixel(c[0],c[1],Color(view.get_pixel(c[0],c[1]).r+c[2]*left,0,0))
+	return view
+func _ease(dt:float):
+	for e in easing:
+		e[0]+=dt
+		var left=1.-smoothstep(.0,EASE,e[0])
+		for row in e[2]:
+			var o=row[0]
+			if !o.has("staged"):o.mm.set_instance_transform(o.id,o.view_pose.translated(up(o.p)*row[1]*left))
+	easing=easing.filter(func(e):return e[0]<EASE)
+	tex.update(_surface())
 
 func watch_plot(anchor:Vector2,offset:Vector2,near:float,far:float,avoid:Array,blocks=occupied):
 	# Search by distance from the design point, without consuming map RNG.
@@ -783,12 +875,7 @@ func watch_ring(anchor:Vector2,offset:Vector2,near:float,far:float,avoid:Array,b
 # samples supporting the wider roots, including the interpolation cells
 # just outside them. Demolition releases both with a single unblock().
 func earth_weight(q:Vector2,pair:Array,start:float,end:float)->float:
-	var offset:Vector2=q-pair[0]
-	if pair.size()==3 and typeof(pair[2])==TYPE_FLOAT:
-		offset.x*=cos(pair[0].y/R)
-		var outer=clampf(pair[2],.0,ROOT_RADIUS)+.72
-		return smoothstep(outer,outer+.57,offset.length())
-	return smoothstep(pair[1]+start,pair[1]+end,offset.length())
+	return Plots.weight(q,pair,start,end,R)
 
 func block(p:Vector2,rad:float,root_radius=.0):
 	occupied.append([p,rad,root_radius] if root_radius>.0 else [p,rad])
@@ -877,7 +964,10 @@ func reachable(a:Vector2,b:Vector2)->bool:
 	if start==null or target==null:return false
 	var origin=Vector2i((start*2).round())
 	var finish=Vector2i((target*2).round())
-	if probing or !edits.is_empty():return !nav.get_id_path(origin,finish).is_empty()
+	if probing:return !nav.get_id_path(origin,finish).is_empty()
+	# The same answer as a search of the whole grid, for a fraction of its time,
+	# and also right while the ground moves: every cell that opens or closes is
+	# stamped in the same step. A search each time stopped the match for 0.7 s.
 	routes.remember(origin)
 	return !routes.blocked(origin,finish)
 func path(a:Vector2,b:Vector2)->PackedVector2Array:
@@ -897,7 +987,7 @@ func path(a:Vector2,b:Vector2)->PackedVector2Array:
 		target=destination
 		finish=Vector2i((target*2).round())
 	var stable:bool=!probing and edits.is_empty()
-	if stable and routes.blocked(origin,finish):return route
+	if !probing and routes.blocked(origin,finish):return route
 	if origin==finish:
 		route.append(target)
 		return route
@@ -919,7 +1009,7 @@ func path(a:Vector2,b:Vector2)->PackedVector2Array:
 	var ids:=nav.get_id_path(origin,finish)
 	var count:int=ids.size()
 	if count==0:
-		if stable:routes.remember(origin)
+		if !probing:routes.remember(origin)
 		return route
 	var last:Vector2i=ids[0]
 	var direction:=Vector2i.ZERO
@@ -955,7 +1045,7 @@ func fracture(p:Vector2,heading:float):
 			points.append([a,b,h,to,absf(along)/5.25])
 	edits.append([0.,points,Vector2i((p*2).round()),.74])
 	if foot_cost:foot_cost.neutral()
-	close_props=props.filter(func(o):return p.distance_to(o.p)<7.)
+	follow_props(p,7.)
 	fault_age=0.
 	sea_mat.set_shader_parameter("fault_axis",Vector4(p.x,p.y,axis.x,axis.y))
 	sea_mat.set_shader_parameter("heat",.01)
@@ -1013,7 +1103,7 @@ func reshape(p:Vector2,raise_land:bool,source=null):
 	var bridge=axis!=null
 	edits.append([0.0,points,Vector2i((p*2).round()),1.38 if bridge else .35])
 	if foot_cost:foot_cost.neutral()
-	close_props=props.filter(func(o):return p.distance_to(o.p)<(7.1 if raise_land else 5.3))
+	follow_props(p,(7.1 if raise_land else 5.3))
 	if bridge and sea_mat != null:
 		sea_mat.set_shader_parameter("bridge_axis",Vector4(p.x,p.y,axis.x,axis.y))
 		sea_mat.set_shader_parameter("formed",phase)
@@ -1043,7 +1133,7 @@ func sculpt(p:Vector2,volcano:bool):
 			if f>.001:points.append([a,b,h,lerpf(h,to,f),d/radius])
 	edits.append([0.,points,Vector2i((p*2).round()),.96 if volcano else .49])
 	if foot_cost:foot_cost.neutral()
-	close_props=props.filter(func(o):return p.distance_to(o.p)<radius+1.)
+	follow_props(p,radius+1.)
 
 # Also called while a scene plays, when the world itself stands still.
 func show_prints(dt:float):
@@ -1067,7 +1157,9 @@ func tick(dt:float):
 		sea_mat.set_shader_parameter("heat",fault_glow*smoothstep(0.,.67,fault_age)*(1.-smoothstep(5.,11.9,fault_age)))
 	phase+=dt
 	show_prints(dt)
+	if !sinking.is_empty():_sink(dt)
 	sea_mat.set_shader_parameter("clock",phase)
+	if !easing.is_empty():_ease(dt)
 	if edits.is_empty():return
 	for e in edits.duplicate():
 		e[0]+=dt
@@ -1088,9 +1180,24 @@ func tick(dt:float):
 var lazy=false
 var stale=false
 var charts=[]
+var soil=0   # goes up with every change of the ground that can be seen
+signal soil_moved
+# The one way to show changed heights: whatever stands there is told.
+func shown():
+	soil+=1
+	tex.update(_surface())
+	soil_moved.emit()
+# A second spell while the ground still moves must not leave the plants of the first
+# one hanging where they were at that moment.
+func follow_props(p:Vector2,r:float):
+	var before=close_props if edits.size()>1 else []
+	close_props=props.filter(func(o):return p.distance_to(o.p)<r)
+	for o in before:
+		if p.distance_to(o.p)>=r:close_props.append(o)
+
 func dress():
 	stale=false
-	tex.update(heights)
+	shown()
 	for obj in close_props:position_prop(obj)
 	for at in charts:refresh_chart(at)
 	charts.clear()
@@ -1098,12 +1205,17 @@ func dress():
 		for e in edits:groves.disturb(Vector2(e[2])*.5,7.)
 func refresh_chart(changed=null):
 	var area=Rect2i(0,0,240,176)
-	if changed!=null:
+	# Large shared maps show more land on the same picture.
+	var zoom=view.x/DEFAULT_VIEW.x
+	if changed!=null and zoom>1.:
+		area=area.intersection(Rect2i(Vector2i((Vector2(changed)/zoom).floor())+Vector2i(106,74),Vector2i(29,29)))
+		if !area.has_area():return
+	elif changed!=null:
 		area=area.intersection(Rect2i(changed+Vector2i(107,75),Vector2i(27,27)))
 		if !area.has_area():return
 	for y in range(area.position.y,area.end.y):
 		for x in range(area.position.x,area.end.x):
-			var h=raw(x-120,y-88)
+			var h=raw(x-120,y-88) if zoom==1. else raw(roundi((x-120)*zoom),roundi((y-88)*zoom))
 			chart.set_pixel(x,y,Color("122539").lerp(Color("256478"),clampf(1+h*.5,0,1)) if h<0 else (Color("cf9054") if h<.45 else Color("556425").lerp(Color("ac9954"),clampf((h-.7)*.62,0,1))))
 	if map_tex==null:map_tex=ImageTexture.create_from_image(chart)
 	else:map_tex.update(chart)
@@ -1112,11 +1224,26 @@ func refresh_chart(changed=null):
 # spells, camera clearance, shadows, surface mesh and saves. No water cell
 # may become land and never cut beneath a settlement or a bridge entrance.
 func _cut_rock_shelves():
+	var cut=_rock_shelves()
+	heights.set_data(W,H,false,Image.FORMAT_RF,cut.to_byte_array())
+	_samples=cut
+	relief+=1
+	quick=null
+	invalidate_paths()
+	level_plots()
+	tex.update(heights)
+	foot_cost.paint(nav.region)
+	refresh_chart()
+
+# The same metres without laying them: SharedMaps.ways_of() measures on them.
+func _rock_shelves()->PackedFloat32Array:
 	var old=heights.get_data().to_float32_array()
 	var cut=old.duplicate()
 	var plate:Image=preload("res://detail_escarpment.res")
 	var talus:Image=preload("res://detail_scree.res")
 	var seats=[BASE,RED,ISLET,CROWN,REACH]+GATES
+	var fair=!match_map.is_empty()
+	if fair:seats=[ISLET]+homes+GATES
 	for y in range(-mini(span/2-2,124),mini(span/2-1,125)):
 		var row=(y+128)*W+256
 		for x in range(-mini(span-2,254),mini(span-1,255)):
@@ -1130,6 +1257,11 @@ func _cut_rock_shelves():
 			strength*=smoothstep(2.48,3.52,p.distance_to(VENT))
 			for anchor in seats:
 				strength*=smoothstep(2.93,4.27,p.distance_to(anchor))
+			if fair:
+				# The same ledges for every tribe, none across a border.
+				var place=SharedMaps.fold(match_map,p)
+				p=place[0]
+				strength*=smoothstep(.0,1.6,place[1])
 			if strength<.001:continue
 			var u=p.dot(Vector2(.823,.568))
 			var v=p.dot(Vector2(-.568,.823))
@@ -1140,15 +1272,8 @@ func _cut_rock_shelves():
 			var seam=roundf(rise*1.89)*.5291-rise
 			var ledge=.86*(a-.47)+.43*(b-.48)+.81*seam+fork*.23
 			cut[index]=maxf(.195,h+clampf(ledge,-.37,.51)*strength)
-	heights.set_data(W,H,false,Image.FORMAT_RF,cut.to_byte_array())
-	_samples=cut
-	relief+=1
-	quick=null
-	invalidate_paths()
-	level_plots()
-	tex.update(heights)
-	foot_cost.paint(nav.region)
-	refresh_chart()
+			if fair:cut[index]=snappedf(cut[index],1./1024.)
+	return cut
 
 # Even ground for what the design builds, see plots.gd. An older save brings its
 # own hills: it only gets the villages of the oracle put right, far from play.
@@ -1161,6 +1286,12 @@ func level_plots(restored=false):
 	if restored:return
 	# A plot that was put right can lift the edge of its neighbour a little.
 	for turn in 3:Plots.seat(self,Plots.homes(self,long_map))
+	if match_map.is_empty():return
+	# Rounded once more, so that the last bit is the same on every PC.
+	for i in _samples.size():_samples[i]=snappedf(_samples[i],1./1024.)
+	heights.set_data(W,H,false,Image.FORMAT_RF,_samples.to_byte_array())
+	relief+=1
+	quick=null
 
 # One more plot after the map is made, for a stone of a free match.
 func level_plot(p:Vector2,r:float):
@@ -1171,9 +1302,8 @@ func level_plot(p:Vector2,r:float):
 	var wide:int=ceili((r+3.)*2./maxf(.16,cos(p.y/R)))
 	foot_cost.paint(Rect2i(Vector2i((p*2.).round())-Vector2i(wide,wide),Vector2i(wide*2+1,wide*2+1)).intersection(nav.region))
 
-func decorate():
+func _scatter(grown:bool):
 	var oak_line=float(profile.ecology[3]) if stage_index>=0 else .08
-	var grown=Looks.on("groves")
 	for i in 3150:
 		var p=Vector2(rng.randf_range(-57,51),rng.randf_range(-35,34))
 		var h=altitude(p)
@@ -1206,6 +1336,12 @@ func decorate():
 		for i in 5:
 			var p=q+Vector2.from_angle(2.4*i)*(.23*i)
 			if absf(altitude(p)-.14)<.46:add_prop(p,rng.randf_range(.27,.75),stones,true)
+
+func decorate():
+	var grown=Looks.on("groves")
+	if match_map.is_empty():_scatter(grown)
+	else:SharedMaps.plant(self)
+	var wears=(func(o):return SharedMaps.crown(self,o.p)) if !match_map.is_empty() and match_map.country.has("trees") else func(o):return "fir" if Groves.alpine(self,o.p,altitude(o.p)) else ""
 	_cut_rock_shelves()
 	# Cluster trees for render culling independently of the placement
 	# grid. Keep the original iteration for colors and reflection stamps.
@@ -1224,7 +1360,7 @@ func decorate():
 			if grown and index>0:
 				# Firs on the heights, leafy bushes between the flowers.
 				for o in list:
-					var skin="" if index==1 and !Groves.alpine(self,o.p,altitude(o.p)) or index==2 and Groves.meadow_flower(self,o.p) else ("fir" if index==1 else "shrub")
+					var skin=wears.call(o) if index==1 else ("" if Groves.meadow_flower(self,o.p) else "shrub")
 					if skin=="":plants[index].append(o)
 					else:
 						o.skin=skin
@@ -1323,6 +1459,7 @@ func decorate():
 			prop.tint=Color(tint.r*shade,tint.g*shade,tint.b*shade)
 			prop.mm.set_instance_color(prop.id,prop.tint)
 			position_prop(prop)
+	if !match_map.is_empty():SharedMaps.dress(self)
 
 func _pack_plants(points:Array,budget:int,out:Array):
 	if budget<=1:
@@ -1395,7 +1532,7 @@ func fern_cover(p:Vector2,h:float)->float:
 func shelter_yards(homes:Array,posts:Array):
 	var yards=[]
 	for home in homes:
-		var big=home.p==BASE or home.p==RED
+		var big=self.homes.has(home.p)
 		var bounds=Vector2(1.08,.57) if big else Vector2(.96,.78)
 		var walk=home.scale*.91+(1.19 if big else .85)
 		yards.append([home.p,home.angle,cos(home.p.y/R),bounds*home.scale,walk])
@@ -1405,7 +1542,8 @@ func shelter_yards(homes:Array,posts:Array):
 			var reach=1.07 if post.kind=="mooring" else .71
 			relics.append([post.p,reach*reach])
 	for o in props:
-		var nearest=minf(o.p.distance_squared_to(BASE),o.p.distance_squared_to(RED))
+		var nearest=INF
+		for hearth in self.homes:nearest=minf(nearest,o.p.distance_squared_to(hearth))
 		if nearest<6.45*6.45:
 			for yard in yards:
 				if o.p.distance_squared_to(yard[0])>18.:continue
@@ -1433,6 +1571,10 @@ func shelter_yards(homes:Array,posts:Array):
 		groves=Groves.new()
 		add_child(groves)
 		groves.setup(self)
+	if !match_map.is_empty() and !flora:
+		flora=preload("res://net/shared_flora.gd").new()
+		add_child(flora)
+		flora.setup(self)
 
 func prop_factor(o,h:float)->float:
 	if o.get("site_hush",false) or o.get("scorched",false) or o.get("indoors",false):return .001
@@ -1443,7 +1585,7 @@ func prop_factor(o,h:float)->float:
 			var dir=(GATES[i]-BASE).normalized()
 			var line=o.p-BRIDGES[i]
 			if absf(line.dot(dir.orthogonal()))<2.66 and absf(line.dot(dir))<10.5:factor*=.001
-		if o.p.distance_to(BASE)<6.2:factor*=.33
+		if match_map.is_empty() and o.p.distance_to(BASE)<6.2:factor*=.33
 	if o.kind==stones:
 		# Vary the exposed mass while retaining placement, IDs and save order.
 		var border=smoothstep(.30,.87,h)
@@ -1480,5 +1622,43 @@ func position_prop(o):
 	o.view_pose=Transform3D(b,up(o.p)*(R+h+offset))
 	# A story scene has taken it off its set: it comes back with the end of the scene,
 	# whoever else asks for it before. (A fire that went out had put one bush in the air.)
-	if o.has("staged"):return
+	if o.has("staged") or o.has("sinks"):return
 	o.mm.set_instance_transform(o.id,o.view_pose)
+
+# ---- cleared ground ------------------------------------------------------------
+# A stone or a plant that is gone for the rules sinks away before the eye. o is a row of
+# props or a bush of groves.gd, from: how it stood, wait: seconds until it starts.
+const SINK=.95
+func sink(o,from:Transform3D,wait:float):
+	if from.basis.y.length()<.03 or o.has("staged") or !o.has("mm"):return
+	o.sinks=true
+	sinking.append([o,from,-wait,altitude(o.p)])
+	o.mm.set_instance_transform(o.id,from)
+
+func _sink(dt:float):
+	var left=[]
+	for row in sinking:
+		row[2]+=dt
+		var o=row[0]
+		if row[2]>=SINK or o.has("staged"):
+			o.erase("sinks")
+			if o.has("kind"):position_prop(o)
+			else:groves.seat(o)
+			continue
+		left.append(row)
+		var from:Transform3D=row[1]
+		var k=clampf(row[2]/SINK,.0,1.)
+		var tall=from.basis.y.length()
+		# It settles slowly, tips a little and goes faster. The ground below may move as well.
+		var down=altitude(o.p)-row[3]-(2.1*tall+.1)*k*k*(1.6-.6*k)
+		var lean=from.basis.x.normalized()
+		var turn=Basis(lean,(.5 if o.spin>PI else -.5)*k*k)
+		o.mm.set_instance_transform(o.id,Transform3D(turn*from.basis,from.origin+up(o.p)*down))
+	sinking=left
+
+func stop_sinking():
+	for row in sinking:row[0].erase("sinks")
+	sinking.clear()
+
+func bare(p:Vector2)->bool:
+	return clearings.any(func(c):return c[0].distance_squared_to(p)<=c[1]*c[1])

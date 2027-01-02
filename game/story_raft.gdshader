@@ -1,5 +1,6 @@
 shader_type spatial;
 render_mode diffuse_burley;
+#include "res://land_air.gdshaderinc"
 // The raft under its own fire: black where it burns, red in the cracks, and
 // wet along the logs where the sea comes over them. heart is the middle of the
 // brushwood in the model's own metres.
@@ -31,4 +32,5 @@ void fragment(){
 	ROUGHNESS=mix(.92,.26,wet);
 	SPECULAR=mix(.12,.5,wet);
 	EMISSION=(vec3(1.9,.30,.025)*ember+vec3(1.6,.62,.10)*ember*ember*hot)*power*(1.-wet);
+	EMISSION+=land_air(VERTEX,VIEW,VIEW_MATRIX);
 }

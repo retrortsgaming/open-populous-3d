@@ -34,7 +34,7 @@ static func voyage(c):
 	for key in ["hp","max","alt","heading","velocity","bank","touched","delay","moored","boarding","hatch","wait_until"]:
 		if !Fields.real_number(c.get(key)):return false
 	if !Fields.real_number(c.get("reef",.0)):return false
-	return preload("res://raising.gd").valid(c) and Fields.references(c.get("group"))
+	return preload("res://raising.gd").valid(c) and Fields.references(c.get("group")) and legs(c)
 
 static func valid(items,ids,reading):
 	var booked={}
@@ -81,4 +81,15 @@ static func route(u):
 	if !Fields.real_number(plan.get("retry")):return false
 	for point in plan.marks:
 		if !Fields.point(point):return false
+	if plan.has("acts"):
+		if !(plan.acts is Array) or plan.acts.size()!=plan.marks.size():return false
+		for act in plan.acts:
+			if !(act is Array) or act.size()!=2 or !(act[0] in preload("res://waypoints.gd").ACTS) or typeof(act[1])!=TYPE_INT:return false
+	if plan.has("hunt") and (!(plan.hunt is Array) or plan.hunt.size()!=2 or !(plan.hunt[0] is String) or typeof(plan.hunt[1])!=TYPE_INT):return false
 	return true
+
+# What a craft still has before her: older saves know nothing of it.
+static func legs(c)->bool:
+	if !c.has("legs"):return true
+	if !(c.legs is Array) or c.legs.is_empty() or c.legs.size()>preload("res://fleet.gd").MOST_LEGS:return false
+	return c.legs.all(func(leg):return leg is Array and leg.size()==3 and Fields.point(leg[0]) and leg[1] is String and typeof(leg[2])==TYPE_INT)

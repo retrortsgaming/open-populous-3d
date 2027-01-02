@@ -1,5 +1,6 @@
 shader_type spatial;
 render_mode cull_disabled;
+#include "res://land_air.gdshaderinc"
 // Hand smoothed clay, soot under the eaves, mud where the rain hits.
 uniform vec3 tone : source_color=vec3(.56,.40,.27);
 uniform float tall=.86;
@@ -21,4 +22,5 @@ void fragment(){
 	ALBEDO=c;
 	ROUGHNESS=.94;
 	SPECULAR=.18;
+	EMISSION+=land_air(VERTEX,VIEW,VIEW_MATRIX);
 }

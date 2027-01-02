@@ -117,7 +117,7 @@ func throw_from(u,o,kind):
 	var bow=u.attack_style=="archer"
 	var mend=u.role=="mender"
 	var arm="arrow" if bow else ("aid" if mend else "flare")
-	var col=Color("78ffb4") if mend else (g.FIRE if u.team else Color("609dff"))
+	var col=Color("78ffb4") if mend else g.tribes.glow(u.team,[Color("609dff"),g.FIRE])
 	var shot=ARROW_SPEED if bow else COIL_SPEED
 	var align=w.frame(u.p).rotated(w.up(u.p),u.yaw)
 	var start=w.spot(u.p,.012)
@@ -282,12 +282,13 @@ func resolved(f,kind):
 	if kind=="basin":return target if target.down<=.0 and target.side!=f.side else null
 	if kind=="tower" and target.team<0:return null
 	var aid=kind=="aid"
-	if f.side>=0 and (target.team==f.side)!=aid:return null
+	var kin=g.tribes.side
+	if f.side>=0 and (kin[target.team]==kin[f.side])!=aid:return null
 	# Allegiances may change after release. Honour both the original and
 	# current faction without erasing a fallen archer's final arrow.
 	if f.side>=0 and f.caster>0:
 		var actor=g.combat.watch.get_id(f.caster-850000) if f.caster>=850000 else g.by_id(f.caster)
-		if actor and actor.team!=f.side and (actor.team<0 or (target.team==actor.team)!=aid):return null
+		if actor and actor.team!=f.side and (actor.team<0 or (kin[target.team]==kin[actor.team])!=aid):return null
 	return target
 
 func missed_shaft(f):
@@ -390,7 +391,7 @@ func settle(t):
 		for f in g.flights:
 			var group=g.flight_nodes.get(f.serial)
 			if !is_instance_valid(group) or !f.has("from") or !f.has("to"):continue
-			var meteor=f.kind=="rock"
+			var meteor=f.kind in ["rock","fireball"]
 			var span=maxf(.1,f.duration-f.age)
 			var glow=.0
 			var decay=.12
@@ -411,7 +412,8 @@ func settle(t):
 			closing.remove_at(i)
 			continue
 		var progress=lerpf(clampf(f.age/f.duration,.0,1.),1.,clampf(t/span,.0,1.))
-		if f.kind=="rock":
+		if f.kind=="fireball":g.mage.look.finish(f,group,progress,smoothstep(span*.94,span+decay,t))
+		elif f.kind=="rock":
 			group.position=f.from.lerp(f.to,progress)
 			g.fx.casting.rock_pose(group,progress,f.serial)
 			var opacity=1.-smoothstep(span*.94,span+decay,t)

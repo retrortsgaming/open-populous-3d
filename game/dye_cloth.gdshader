@@ -1,5 +1,6 @@
 shader_type spatial;
 render_mode diffuse_burley;
+#include "res://land_air.gdshaderinc"
 // Washing on the racks of a dye house. The folds are real, they were hung in a
 // cloth solver. Only the loose ends move: UV2.x tells the rack, UV2.y the cloth.
 // The breeze follows the simulation clock of the forest, so a paused match
@@ -43,4 +44,5 @@ void fragment(){
 	BACKLIGHT=c*.30*(1.-snow);
 	EMISSION=(.010+ALBEDO*.17)*bounce.rgb*(.35+.65*(1.-clamp(dot(NORMAL,VIEW),.0,1.)));
 	EMISSION+=sun_wrap(NORMAL,VIEW,ALBEDO,amber_edge,.55*(1.-snow),.5);
+	EMISSION+=land_air(VERTEX,VIEW,VIEW_MATRIX);
 }

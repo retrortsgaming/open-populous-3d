@@ -1,6 +1,7 @@
 shader_type spatial;
 // Hats, wraps, tools and packs. Same light as the body that carries them.
 render_mode cull_disabled;
+#include "res://land_air.gdshaderinc"
 global uniform vec4 bounce;
 global uniform vec4 amber_edge;
 uniform bool read=true;
@@ -29,4 +30,5 @@ void fragment(){
 	EMISSION=glow;
 	ROUGHNESS=.82;
 	SPECULAR=.22;
+	EMISSION+=land_air(VERTEX,VIEW,VIEW_MATRIX);
 }

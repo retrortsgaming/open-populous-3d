@@ -33,22 +33,60 @@ We didn’t copy the old levels or the old art. But if you played it back then, 
 | In 1998 | Here |
 | --- | --- |
 | The shaman | The **Navigator**. She casts everything, and the other tribe knows it. If she falls, her light crosses the island and she steps out at your hearth again. |
-| Braves, warriors, firewarriors | **Builders**, **Guardians**, **Archers** |
+| Braves, warriors, firewarriors | **Builders**, **Guardians**, **Archers**, and one **Mage** |
 | Preachers | **Priests**. They still talk your men into changing sides. It’s one man at a time now, and he no longer sits down in the grass to listen. |
 | Spies | **Spies**. They still wear your colours. |
 | Mana | **Light**. Your spells, boats and balloons all cost some. |
 | Huts | **Lodges**. Four beds, and four more if you expand one. |
-| Wild men in the woods | Settlers in white. Walk up to them, or cast **Kinship** before the other tribe gets there. |
+| Wild men in the woods | Settlers in white. Walk up to them, or cast **Call Settlers** before the other tribe gets there. |
 | Stone heads and totem poles | The kneeling stones. Send people to kneel and wait. They’re on their knees when the trouble comes, and somebody always turns up. |
 | Vault of Knowledge | The **Song House**. Only the Navigator can use it. |
-| Blast, Lightning, Swarm, Tornado, Hypnotism | **Surge**, **Skyfire**, **Hornets**, **Tempest**, **Trance** |
-| Land Bridge, Erode, Earthquake, Firestorm, Volcano | **Upwell**, **Undertow**, **Earthquake**, **Firestorm**, **Caldera** |
+| Blast, Lightning, Swarm, Tornado, Hypnotism | **Shockwave**, **Skyfire**, **Hornets**, **Gale**, **Trance** |
+| Land Bridge, Erode, Earthquake, Firestorm, Volcano | **Upwell**, **Undertow**, **Earthquake**, **Firestorm**, **Volcano** |
 | Angel of Death | An **Osprey**. Smaller, but it doesn’t lose interest. |
-| Armageddon | **Slack Water**. Both armies, one piece of ground, and nobody leaves until it’s over. |
+| Armageddon | **Final Battle**. Both armies, one piece of ground, and nobody leaves until it’s over. |
 | Boats and balloons | Five in a **skiff**, two in a **balloon**. We kept the numbers. A boatyard makes both cheaper. |
 | That little round planet | Press <kbd>Tab</kbd>. It’s still there. |
 
 ## What’s new
+
+### New in 0.46: play together
+
+Up to four players on fourteen maps, over the Internet or at home. One of you presses **Host a room** and reads out the code. The others type it in. Any empty place can go to the computer. Nobody around tonight? **Play Skirmish** fills the whole map with computer tribes and starts at once, without the Internet.
+
+[![The room before a match: the map, four places for players and computers, and the Start match button.](media/room46.jpg)](media/room46.jpg)
+
+| **Fourteen new worlds** <br> Hold the gates and your tribe trains faster and grows larger. Hold all of them for 65 seconds and the match is yours. | **Bring friends** <br> Two, three or four tribes, every one for itself or in teams. |
+| :---: | :---: |
+| [![A round autumn world with rivers, seen from space.](media/world46.jpg)](media/world46.jpg) | [![Hundreds of small people fight on a plain at sunset.](media/battle46.jpg)](media/battle46.jpg) |
+
+**The Mage**
+
+[![A Mage throws a fireball at night and red fighters fly through the air.](media/mage46.gif)](media/mage46.gif)
+
+One for each tribe. His fireball throws people into the air and sets houses on fire. If he falls, you wait a minute for the next one.
+
+| **A real tornado** <br> Cast **Gale** and a dark funnel tears over the hill. It takes the colour of the ground and the people with it. | **It works at night too** <br> The same storm beside the village fire. |
+| :---: | :---: |
+| [![A brown tornado crosses a green hill and throws people up.](media/tornado46.gif)](media/tornado46.gif) | [![The tornado at night, lit by the village fire.](media/tornadonight46.gif)](media/tornadonight46.gif) |
+
+**Firestorm**
+
+[![Burning stones fall from dark clouds on a green island.](media/firestorm46.gif)](media/firestorm46.gif)
+
+Burning stones, craters and black smoke. The camera shakes with every hit, and with Earthquake and Volcano too.
+
+| **Fire from above** <br> The Mage shoots from boats, balloons and lookouts. So do your archers. | **Undertow, done properly** <br> The sea turns, the swell runs out to the far shore and boats go down in pieces. |
+| :---: | :---: |
+| [![A Mage in a balloon throws a fireball at red fighters.](media/mage46.jpg)](media/mage46.jpg) | [![A great whirlpool with broken planks going round.](media/undertow46.jpg)](media/undertow46.jpg) |
+
+| **A landmark on every map** <br> Send people to kneel there and it gives you free spells. | **A win worth winning** <br> Night falls and your people let their lanterns go. |
+| :---: | :---: |
+| [![A giant coral crown with people kneeling around it.](media/coral46.jpg)](media/coral46.jpg) | [![Dozens of lanterns rise over the village at night.](media/victory46.jpg)](media/victory46.jpg) |
+
+Also new: day, night and rain in every match, number groups with <kbd>Ctrl</kbd>, routes with <kbd>Shift</kbd>, four archers in one lookout, and plainer names for ten spells. Everyone in a room needs the same version and the same system, because Windows, Mac and Linux round numbers a little differently.
+
+### Before that
 
 **A storm over the village**
 
@@ -145,7 +183,7 @@ Your Guardians fight up close. Back them with Archers and defend the marked gate
 
 Both skirmishes give you **23 spells**. The Long Tide has one more, but you have to learn it first. Under **Magic**, choose **Powers**, **Rites** or **Omens**. Each spell needs Light and a valid target. Give the Navigator time to finish her chant. You can also charge many of them early: right-click the spell and it fills with Light for later. It costs a quarter more. Remember the little dots on the spell icons? Same idea.
 
-**Slack Water.** This is our Armageddon. It’s only in **The Long Tide**, and you can only cast it once. Your Navigator learns it at the Song House, the sea won’t listen before eight tides have turned, and it costs 110 Light. Then the water stands up in a ring, both armies are set down inside it, and nobody can leave. The side still standing wins the match. If it drags on, the side in better shape does.
+**Final Battle.** This is our Armageddon. It’s only in **The Long Tide**, and you can only cast it once. Your Navigator learns it at the Song House, the sea won’t listen before eight tides have turned, and it costs 110 Light. Then the water stands up in a ring, both armies are set down inside it, and nobody can leave. The side still standing wins the match. If it drags on, the side in better shape does.
 
 ## Advanced gameplay
 
@@ -169,7 +207,7 @@ The **Hall** serves as your barracks in **The Long Tide**. It unlocks Archers, P
 
 ### The Priest’s prayer
 
-A **Priest** tends the wounded first. Bring one close to a rival Guardian or Archer when the fighting dies down. A prayer takes 4¼ seconds. A hit on the Priest, a ridge between them or a **Ward** on the fighter can interrupt it.
+A **Priest** tends the wounded first. Bring one close to a rival Guardian or Archer when the fighting dies down. A prayer takes 4¼ seconds. A hit on the Priest, a ridge between them or a **Shield** on the fighter can interrupt it.
 
 If the prayer succeeds, the fighter joins you. **Trance** wears off after 18 seconds, but a conversion has no time limit. A rival Priest can still win the fighter back.
 
@@ -183,7 +221,7 @@ Send an **Osprey** after an exposed Archer. Running past the circle won’t shak
 
 ### The battle at the Oracle
 
-Click **Basin** under the map in a skirmish. Four companies of archers fight around the Oracle statue. Support blue with **Skyfire**, **Firestorm** or **Miasma** from across the planet. Every 48 seconds, the company with the most knockouts wins the round. If blue wins outright, you get up to 55 Light and your hearth gets back up to 48 health.
+Click **Basin** under the map in a skirmish. Four companies of archers fight around the Oracle statue. Support blue with **Skyfire**, **Firestorm** or **Poison Cloud** from across the planet. Every 48 seconds, the company with the most knockouts wins the round. If blue wins outright, you get up to 55 Light and your hearth gets back up to 48 health.
 
 ## Trailer & Gameplay
 
@@ -199,7 +237,7 @@ Open **Rites**, choose **Tsunami** and click the shallows. The wave knocks peopl
 
 ## Raise a volcano
 
-Cast **Caldera** on dry ground in the path of a charging army. Three blasts throw enemies off their feet, each reaching farther from the crater. The mountain stays long after the sparks die out.
+Cast **Volcano** on dry ground in the path of a charging army. Three blasts throw enemies off their feet, each reaching farther from the crater. The mountain stays long after the sparks die out.
 
 [![A volcano throws sparks above the island.](media/volcano45b.gif)](media/volcano45b.gif)
 
@@ -252,17 +290,26 @@ You can turn the check off at the bottom right of the launcher. To skip the laun
 | Select one person or a group | <kbd>Left-click</kbd> · <kbd>Drag a box</kbd> |
 | Select fighters or everyone on land | <kbd>Army</kbd> · <kbd>Ctrl + A</kbd> |
 | Advance and fight along the way | <kbd>Right-click</kbd> |
-| Queue a destination or set a patrol | <kbd>Ctrl + right-click</kbd> · <kbd>Alt + right-click</kbd> |
-| Move without chasing | <kbd>Shift + right-click</kbd> |
+| Add points to a route or set a patrol | <kbd>Shift + right-click</kbd> · <kbd>Alt + right-click</kbd> |
+| Move without chasing | <kbd>Ctrl + right-click</kbd> |
+| Save a group or call it | <kbd>Ctrl + 1–9</kbd> · <kbd>1–9</kbd> |
 | Move, turn and zoom the camera | <kbd>WASD</kbd> · <kbd>Q / E</kbd> · <kbd>Wheel</kbd> |
 | See the globe or go home | <kbd>Tab</kbd> · <kbd>Space</kbd> |
 | Find the Navigator or the objective | <kbd>H</kbd> · <kbd>Y</kbd> |
-| Unload a craft or recall a sentry | <kbd>U</kbd> |
+| Unload a craft or call all archers down from a lookout | <kbd>U</kbd> |
 | Gather a group at a campfire | <kbd>Guard</kbd> · <kbd>Left-click</kbd> |
 | Visit the Oracle Basin statue or return | <kbd>Basin</kbd> · <kbd>Home</kbd> |
 | Save or load | <kbd>Esc</kbd> → **Save game** or **Load game** |
 
 On a Mac, <kbd>Alt</kbd> is the Option key, and you may have to hold <kbd>Fn</kbd> for the F keys.
+
+### Play with friends
+
+1. Everyone starts the same version and chooses **Multiplayer & Skirmish**.
+2. One player presses **Host a room** and passes on the code. The others type it in.
+3. The host picks the map, adds computer tribes if you like, and starts when everyone is ready.
+
+If a player leaves, the computer plays on for them. Online rooms go through a small relay that only passes the orders on. Its code is in the folder [relay](relay/README.md).
 
 ### Return to a match
 
@@ -288,7 +335,7 @@ She comes back. Her light leaves her body, crosses the island and lands at your 
 
 ### How do I keep a gate once I’ve taken it?
 
-In **The Long Tide**, choose **Lookout** under **Build**. You can have four home lookouts, including the ones you start with, plus one small outpost by each gate you own. Select an Archer and right-click a friendly lookout. The lookout can shoot farther with a sentry on duty.
+In **The Long Tide**, choose **Lookout** under **Build**. You can have four home lookouts, including the ones you start with, plus one small outpost by each gate you own. Select up to four Archers and right-click a friendly lookout. They shoot farther from up there.
 
 ### What if my lodge catches fire?
 

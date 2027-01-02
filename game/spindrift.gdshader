@@ -230,7 +230,7 @@ void vertex(){
 			r=wind_width(h,layer,t)+(.09+.516*e)+.437*(1.-smoothstep(.0,.32,h));
 			y=wind_height(h,layer,t)+.031;
 			w=(.083+.187*e)*(.617+.65*h)*(.31+.69*sin(v*PI));
-			gain=.234+.34*c;
+			gain=.15+.2*c;
 			fleck.x=-1.;
 		}else{
 			// Individual strips of bark and leaves rise then flutter down.
@@ -270,7 +270,7 @@ void vertex(){
 		vec3 wood=mix(vec3(.127,.224,.036),vec3(.417,.173,.046),twig?1.:e*.49);
 		wood=mix(wood,vec3(.663,.456,.177),climate.y*.67);
 		dye=mix(dust,wood,solid?1.:.0);
-		if(wisp)dye=mix(dye,vec3(.767,.811,.873),smoothstep(.0,.58,h));
+		if(wisp)dye=mix(dye,vec3(.767,.811,.873),.3*smoothstep(.0,.58,h));
 		dye=mix(dye,vec3(.78,.89,.93),climate.z*(solid?.36:.87));
 		float lit=clamp(.467+.39*dot(sun,radial),.0,1.);
 		dye*=sky_tint(lit)*(.55+.35*scatter+.34*lit);

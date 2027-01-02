@@ -121,6 +121,9 @@ const HELP={
 	"v8d":"Keep three people beside the keeper all the way up to Crown.",
 	"v8e":"Select everyone and right-click East. They have to be driven right out of the ring.",
 	"v8k":"Select two people and right-click the bell at East. The keeper is on his way.",
+	"v8j":"Select everyone and right-click the marked prison. Beat the soldiers there. Then right-click its gate with three people.",
+	"v8f":"The house with the lights has people inside. Right-click it with three people when no soldier is near, and its door opens.",
+	"v8g":"Select everyone and right-click the bell at East. Keep them there and beat whoever lands.",
 	"v8i":"Select two people and right-click Reach on the small map. They light the fire by themselves.",
 	"v9c":"Keep three of ours beside the runner in green. He stops when we fall behind.",
 	"v9d":"Split up: some at East where they wait, some on the road ahead of them. Whoever sits down needs one of us beside them.",
@@ -131,7 +134,7 @@ const HELP={
 	"v10a":"Choose Guardian in Train, three times. Each one needs a free bed in a lodge.",
 	"v10b":"Keep your people around the hearth. The next landing comes when this one is beaten.",
 	"v10f":"Bring the Navigator and your fighters to Crown and keep them there. Green can't hold it alone.",
-	"v10q":"Bring everyone up to Crown. Bloom on a group keeps the most people on their feet.",
+	"v10q":"Bring everyone up to Crown. Cast Heal on a group: it keeps the most people on their feet.",
 	"v10r":"Two people beside each household is enough. Split your company, one half for each road.",
 	"v10s":"Click the skiff, then right-click the blinking lamp out at sea. Then right-click the beach.",
 	"v10t":"Bring three of ours into the gold ring. When twelve kneel, choose Upwell and click a ripple.",
@@ -380,8 +383,12 @@ func sky():
 
 # --- mercy -------------------------------------------------------------------------
 
+# Nothing has moved for a while.
+func stuck():
+	return live() and v.state.clock-v.state.stall_at>25*HZ
+
 func help_text():
-	return HELP.get(v.page(),"") if live() and v.state.clock-v.state.stall_at>25*HZ else ""
+	return HELP.get(v.page(),"") if stuck() else ""
 
 func pulsing():
 	return live() and v.state.clock-v.state.stall_at>90*HZ
